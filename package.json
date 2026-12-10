@@ -16,6 +16,7 @@
     "vetting:setup-relational-view": "tsx src/scripts/vetting-setup-relational-view.ts",
     "vetting:setup-voting": "tsx src/scripts/vetting-setup-voting.ts",
     "vetting:audit-orphans": "tsx src/scripts/vetting-audit-orphans.ts",
+    "compact-closed-rosters": "tsx src/scripts/compact-closed-rosters.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
