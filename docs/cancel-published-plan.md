@@ -56,6 +56,17 @@ cancellable(guildId): Pickup[]          // status IN ('open','roster_ready','pub
   ✓ Pickup finished · #163 · Wed 20:00 · Pickup vs Ark request
   Pickup: Solo @Flash · Jungle @NinjaXK · Mid @DJL4 · Support @TheVamp · Carry @iKill
   ```
+  That's **Pickup vs Premade** (one rostered team; the opponent is `premade_name`). **Pickup vs Pickup** (Order vs Chaos, e.g. pickup #3) gets one line per team:
+  ```
+  ✓ Pickup finished · #3 · Mon 18:00 · Order vs Chaos
+  Order: Solo @imsocheeky · Jungle @Juuvy · Mid @Eriis · Support @Duklas · Carry @DW | Lil Puddle
+  Chaos: Solo @manny · Jungle @Alidoro · Mid @Bops · Support @Meisner · Carry @Rich
+  ```
+  Teams come from `teamsForFormat(format)` and labels from `TEAM_LABELS`, in `ROLES` order, so both formats share one renderer. Edge cases:
+  - an empty seat shows `Role —` (a pickup cancelled before it filled);
+  - a missing `premade_name` shows `Premade`;
+  - a cancelled pickup that never got a roster post has nothing to collapse.
+
   Cancelled pickups use `✕ Pickup cancelled` on the first line. An edit pings nobody. The signup post's "View Final Roster" link still lands on it.
 - The "replacement needed" warnings and the `lucid:roster:<id>` marker line drop from the compact form. Keep the marker only if `message-recovery.ts` still needs it for a terminal pickup; it doesn't, because the terminal paths never call `findOrRepost` for a recorded ID.
 - **Deleted posts are tolerated:** `projectSurface` treats Discord "Unknown Message" (10008) or "Unknown Channel" (10003) on a **finished or cancelled** pickup as resolved (`applied`, note `message-deleted`). Today it leaves the row `pending`, so startup recovery retries a manually deleted post forever. On live pickups the behaviour is unchanged.
@@ -86,14 +97,14 @@ Files: `src/discord/flows/cancel.ts`, `src/discord/flows/finish.ts`, `src/discor
   - add `published` to the cancel picker's status list;
   - make the published preview text list the players who'll be notified.
 - Help and docs: say staff can cancel after posting, and that players get notified.
-- Tests: finished and cancelled roster posts render compact with no components; the notice is sent once and skipped when not cancelled; the panel shows Cancel on a published pickup; the `/pickup cancel` picker lists published pickups.
+- Tests: finished and cancelled roster posts render compact with no components, for **both formats** (Order + Chaos lines; Pickup line + premade name), plus an empty seat and a missing premade name; the notice is sent once and skipped when not cancelled; the panel shows Cancel on a published pickup; the `/pickup cancel` picker lists published pickups.
 
 ### C3 — deleted-post tolerance + backfill
 
 Files: `src/discord/projection.ts`, new `scripts/compact-closed-rosters.ts`, tests.
 
 - In `projectSurface`, resolve 10008 or 10003 as `applied` (note `message-deleted`) when the pickup is `finished` or `cancelled`; otherwise keep the current behaviour.
-- The backfill script imports C2's `renderClosedRoster`, so run it after C2 merges. Make it a dry run by default, with `--apply` to edit, and report counts of edited, skipped (deleted) and failed.
+- The backfill script imports C2's `renderClosedRoster`, so run it after C2 merges. Make it a dry run by default, with `--apply` to edit, and report counts of edited, skipped (deleted) and failed. It must handle the oldest posts (e.g. pickup #3, Aug 2026, Pickup vs Pickup) where newer columns may be null, and it never touches open or published pickups.
 - Tests: a deleted post on a finished pickup resolves and reconcile stops retrying it; a deleted post on a published pickup still ends `pending`.
 
 ## Open questions (defaults used unless told otherwise)
