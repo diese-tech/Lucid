@@ -354,7 +354,7 @@ staff fill.
 
 The preview warns:
 
-`⚠️ @Player has not signed up. Staff fill.`
+`⚠️ @Player has not signed up — staff fill.`
 
 Actions:
 
