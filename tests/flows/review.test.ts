@@ -2604,6 +2604,23 @@ describe('resyncRosterMessage', () => {
     );
   }
 
+  it.each(['finished', 'cancelled'] as const)('draws the compact closed roster, not the full one, once the pickup is %s', async (status) => {
+    // A Replace/Swap redraw that started before the close must not restore
+    // the full roster and buttons on a closed pickup.
+    const pickup = createPublishedPickup();
+    const existing = mockMessage({ content: '## Pickup Roster' });
+    const rosterChannel = mockTextChannel({ messages: { [existing.id]: existing } });
+    const client = mockClient({ channels: { [rosterChannelId]: rosterChannel } });
+    db.prepare('UPDATE pickups SET status = ?, roster_message_id = ? WHERE id = ?').run(status, existing.id, pickup.id);
+
+    await resyncRosterMessage(client as never, new PickupRepository(db).byId(pickup.id)!);
+
+    expect(rosterChannel.send).not.toHaveBeenCalled();
+
+    const head = status === 'finished' ? '✓ Pickup finished' : '✕ Pickup cancelled';
+    expect(existing.edit).toHaveBeenCalledWith({ content: expect.stringContaining(head), components: [] });
+  });
+
   it('recovers a confirmed-deleted canonical roster message by finding the already-reposted one, without duplicating it', async () => {
     // codex review finding on PR #46 (P1): a stale-but-non-null rosterMessageId
     // used to fail the same fetch forever, leaving the delivery permanently

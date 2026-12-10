@@ -75,6 +75,7 @@ import { publicationChannel, publicationChannelErrorMessage, textChannel } from 
 import {
   declaredRoleLabels,
   reconciliationMarker,
+  renderClosedRoster,
   renderCompactPublishedCard,
   renderControlCard,
   renderExpandedPublishedCard,
@@ -933,11 +934,16 @@ export async function resyncRosterMessage(client: Client, pickup: Pickup): Promi
       // current state either way.
       const current = new PickupRepository().byId(initial.id) ?? initial;
       const slots = new RosterSlotRepository().forPickup(current.id);
-      const finished = current.status === 'finished';
-
+      if (current.status === 'finished' || current.status === 'cancelled') {
+        // A closed pickup keeps the compact post (renderClosedRoster), never
+        // the full roster and buttons, even if this redraw started before
+        // the close landed.
+        await message.edit({ content: renderClosedRoster(current, slots, current.status), components: [] });
+        return;
+      }
       await message.edit({
-        content: renderPublicRoster(current, slots, { finished }),
-        components: publishedRosterRows(current.id, { disabled: finished, navLinks: rosterNavLinks(current) }),
+        content: renderPublicRoster(current, slots, { finished: false }),
+        components: publishedRosterRows(current.id, { disabled: false, navLinks: rosterNavLinks(current) }),
       });
     },
   });
