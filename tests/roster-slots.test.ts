@@ -475,3 +475,35 @@ describe('external fill', () => {
     expect(slots.byId(a.id)).toMatchObject({ userId: 'u6', externalFill: false });
   });
 });
+
+describe('eligibility override', () => {
+  let openPickupId: number;
+  beforeEach(() => {
+    openPickupId = pickups.create({
+      guildId: 'g1', createdBy: 'staff', format: 'pickup_vs_pickup',
+      startAt: Math.floor(Date.now() / 1000) + 3600, roleLimit: 2,
+    }).id;
+  });
+
+  it('marks the slot and survives pruneStaleFixedSlots', () => {
+    new SignupRepository(db).add(openPickupId, 'norole', 'solo', 2);
+    slots.addFixedSlot(openPickupId, 'order', 'solo', 'norole', { overrideEligibility: true });
+    slots.pruneStaleFixedSlots(openPickupId, new Set());
+    expect(slots.forPickup(openPickupId)).toEqual([
+      expect.objectContaining({ userId: 'norole', staffAssigned: true, eligibilityOverride: true, externalFill: false }),
+    ]);
+  });
+
+  it('is cleared by setOccupant without the flag and moves with the player on swap', () => {
+    new SignupRepository(db).add(openPickupId, 'norole', 'solo', 2);
+    new SignupRepository(db).add(openPickupId, 'other', 'jungle', 2);
+    slots.addFixedSlot(openPickupId, 'order', 'solo', 'norole', { overrideEligibility: true });
+    slots.addFixedSlot(openPickupId, 'order', 'jungle', 'other');
+    const [a, b] = slots.forPickup(openPickupId);
+    slots.swapOccupants(a!.id, b!.id);
+    expect(slots.byId(b!.id)).toMatchObject({ userId: 'norole', eligibilityOverride: true });
+    expect(slots.byId(a!.id)).toMatchObject({ userId: 'other', eligibilityOverride: false });
+    slots.setOccupant(b!.id, 'replacement');
+    expect(slots.byId(b!.id)).toMatchObject({ eligibilityOverride: false });
+  });
+});
