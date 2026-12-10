@@ -29,6 +29,7 @@ Press **Manage** on the current staff card or run `/pickup manage`. Healthy publ
 - **Collecting signups:** filled/open seats, unseated signups, Seat Player, Refresh, Cancel. Seating permits an explicitly warned off-role assignment to an eligible signed-up member.
 - **Roster ready:** Shuffle, Swap Players (same role across Order/Chaos), Change Role (any two assignments), Replace, Publish, Cancel. Pickup vs Premade has one rostered team and no cross-team Swap Players.
 - **Published:** Swap any two assignments, Replace, Finish. Replacement offers current eligible unseated signups and a server-member selector for emergency substitutes.
+- **Staff fill (Seat Player and Replace, any stage above):** besides the signup list, staff can type any server member's name in the member selector, even someone who never signed up. The member must still be in the server, not a bot, not already rostered, and hold the pickup's eligibility role; the preview warns `⚠️ <@id> has not signed up. Staff fill.` before Confirm. The fill is pinned like any manual assignment, survives signup changes, doesn't block Publish, and shows as **(staff fill)** on roster, review and control cards. Shuffle regenerates from signups and drops it; its preview lists the fills it will drop.
 - **Publication failed:** correct the retained draft or fix destination access, then Retry Publication.
 - **Publication pending/uncertain or message projection unresolved:** Repair Delivery and navigation; further changes cannot commit until delivery is reconciled.
 - **Finished/cancelled:** status and recorded links are read-only. Previously opened editors cannot reopen the lifecycle.
@@ -37,7 +38,7 @@ Every staff roster change, Publish, Cancel and Finish shows an exact preview and
 
 Back or Close discards the proposal. Proposals expire after ten minutes; restart discards unsaved private state. Reopen from the persistent card or command: canonical records, seats and message IDs remain stored. Older private controls refuse changes and explain how to reopen. Existing persistent entry identifiers retain canonical-message and version checks.
 
-Selection values are stable user/slot IDs. Off-role overrides do not bypass current membership, non-bot or configured eligibility checks. Draft replacement remains in the selected role/Fill signup pool; emergency non-signup replacement is available only after publication. No Unseat operation is added.
+Selection values are stable user/slot IDs. Off-role overrides do not bypass current membership, non-bot or configured eligibility checks. Draft replacement offers the selected role/Fill signup pool first; a typed non-signup member is a staff fill (see above) at any stage. No Unseat operation is added.
 
 ## Delivery and errors
 
