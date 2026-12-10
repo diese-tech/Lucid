@@ -27,6 +27,16 @@ describe('slash command registration', () => {
     );
   });
 
+  it('registers /pickup fill as a shortcut with autocompleted pickup and seat plus a member picker', () => {
+    const pickup = commandJSON.find((command) => command.name === 'pickup')!;
+    const fill = (pickup.options ?? []).find((option) => option.name === 'fill')!;
+    expect(fill.description).toBe('Shortcut: seat or replace a player without opening the manage panel.');
+    const options = ('options' in fill ? (fill.options ?? []) : []) as { name: string; type: number; required?: boolean; autocomplete?: boolean }[];
+    expect(options.map((o) => [o.name, o.type, o.required, o.autocomplete ?? false])).toEqual([
+      ['pickup', 3, true, true], ['seat', 3, true, true], ['member', 6, true, false],
+    ]);
+  });
+
   it('registers the /pickup space subcommand group with create, edit, list, and delete', () => {
     const pickup = commandJSON.find((command) => command.name === 'pickup')!;
     const options = pickup.options ?? [];

@@ -39,6 +39,12 @@ const mocks = vi.hoisted(() => ({
   handleSpaceCommand: vi.fn(async () => undefined),
   handleSpaceComponent: vi.fn(async () => undefined),
   handleSpaceModal: vi.fn(async () => undefined),
+  handleFillCommand: vi.fn(async () => undefined),
+  handleFillAutocomplete: vi.fn(async () => undefined),
+}));
+vi.mock('../src/discord/flows/fill.js', () => ({
+  handleFillCommand: mocks.handleFillCommand,
+  handleFillAutocomplete: mocks.handleFillAutocomplete,
 }));
 
 vi.mock('../src/discord/flows/config.js', () => ({
@@ -155,6 +161,11 @@ describe('autocomplete', () => {
     expect(calledMocks()).toEqual(['handleSpaceAutocomplete']);
   });
 
+  it('routes /pickup fill autocomplete to the fill handler', async () => {
+    await routeInteraction(fakeInteraction({ type: 'autocomplete', subcommand: 'fill' }) as never);
+    expect(calledMocks()).toEqual(['handleFillAutocomplete']);
+  });
+
   it('ignores autocomplete for any other command', async () => {
     await routeInteraction(fakeInteraction({ type: 'autocomplete', commandName: 'notpickup' }) as never);
     expect(calledMocks()).toEqual([]);
@@ -172,6 +183,7 @@ describe('chat input commands', () => {
     ['config', 'handleConfigCommand'],
     ['cancel', 'handleManageCommand'],
     ['manage', 'handleManageCommand'],
+    ['fill', 'handleFillCommand'],
   ] as const)('routes /pickup %s to %s', async (subcommand, expected) => {
     await routeInteraction(fakeInteraction({ type: 'chatInput', subcommand }) as never);
     expect(calledMocks()).toEqual([expected]);
