@@ -141,11 +141,17 @@ export function commitLifecycleChange(request: {
     if (new PickupProjectionRepository().blockingForPickup(pickup.id, pickup.version).length) throw new OperationRefused('Discord delivery is still pending. Repair delivery first.');
     const changed = request.kind === 'finish'
       ? pickups.finishWithAttribution(pickup.id, request.actorId, 'manual')
-      : pickups.transitionStatusFromAny(pickup.id, ['open', 'roster_ready'], 'cancelled');
+      // SQL also refuses while publication is publishing/repairing/uncertain.
+      : pickups.transitionStatusFromAny(pickup.id, ['open', 'roster_ready', 'published'], 'cancelled');
     if (!changed) throw new OperationRefused('That action is no longer available for this pickup.');
     if (!pickups.bumpVersion(pickup.id, request.expectedVersion)) throw new OperationRefused('This pickup changed. Preview again.');
     new PickupEventRepository().record(pickup.id, request.actorId,
-      request.kind === 'finish' ? 'pickup_finished' : 'pickup_cancelled', request.kind === 'finish' ? { reason: 'manual' } : {});
+      request.kind === 'finish' ? 'pickup_finished' : 'pickup_cancelled', request.kind === 'finish' ? { reason: 'manual' } : { fromStatus: pickup.status });
+    if (request.kind === 'cancel' && pickup.status === 'published' && pickup.rosterChannelId) new PickupNotificationRepository().schedule({
+      pickupId: pickup.id, kind: 'cancelled_notice', dedupeKey: `cancelled_notice:${pickup.id}`,
+      channelId: pickup.rosterChannelId, dueAt: Date.now(),
+    });
+    // Uses the pre-transition snapshot, so a published pickup's roster post is projected too.
     projectChangedRoster(pickup);
     if (pickup.signupMessageId) new PickupProjectionRepository().begin(pickup.id, 'signup', pickup.signupMessageId);
   })();
