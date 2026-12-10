@@ -186,6 +186,9 @@ export function withdrawnUserIds(pickupId: number): Set<string> {
 
   const withdrawn = new Set<string>();
   for (const slot of slots) {
+    // An external fill never signed up, so it can't have withdrawn. It still
+    // goes through ineligibleRosterUserIds at publish.
+    if (slot.externalFill) continue;
     const stillInPickup = slot.staffAssigned
       ? signups.hasAnySignup(pickupId, slot.userId)
       : signups.hasSignedUpFor(pickupId, slot.userId, slot.role);
@@ -244,6 +247,7 @@ async function eligibilityContext(
   }
 }
 
+/** Checks every occupant, external fills included (they skip only the signup checks). */
 async function ineligibleRosterUserIds(client: Client, pickup: Pickup): Promise<Set<string>> {
   if (pickup.eligibilityRoleIds.length === 0) return new Set();
   const slots = new RosterSlotRepository().forPickup(pickup.id);
@@ -729,6 +733,16 @@ async function writeControlCard(
   const fixedSlots = pruneAndReadFixedSlots(current.id, eligibleUserIdsOrNull(eligibleRecords, eligibilityError));
   const working = generateWorkingRoster(eligibleRecords, current.format, { fixedSlots });
   recordWorkingRosterGenerated(current.id, working, beforeSlots, fixedSlots, automaticSlotsOf(working, fixedSlots));
+  // working.slots has no externalFill flag, so hand the card the fills'
+  // user IDs for its "(staff fill)" marker. A variable, not an inline
+  // literal, so this compiles whether or not ControlCardOptions declares
+  // externalFillUserIds yet (it lands with W3's render.ts change).
+  const controlCardOptions = {
+    eligibilityError,
+    externalFillUserIds: new Set(
+      new RosterSlotRepository().forPickup(current.id).filter((slot) => slot.externalFill).map((slot) => slot.userId),
+    ),
+  };
 
   // Durably tracked -- see refreshReviewCard's matching comment; this is the
   // other of the two functions every staff/automatic 'review' surface redraw
@@ -742,7 +756,7 @@ async function writeControlCard(
         // The marker lives in `content`, not the embed -- see
         // renderControlCard's own doc comment.
         content: reconciliationMarker('control', current.id),
-        embeds: [renderControlCard(current, working, eligibleRecords, { eligibilityError })],
+        embeds: [renderControlCard(current, working, eligibleRecords, controlCardOptions)],
         components: controlCardRows(current.id, {
           seatPlayerEnabled: !working.complete && working.unseatedUserIds.length > 0,
         }),

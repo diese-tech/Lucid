@@ -147,6 +147,7 @@ function baseSlot(overrides: Partial<RosterSlot> = {}): RosterSlot {
     role: 'solo',
     userId: 'player-1',
     staffAssigned: false,
+    externalFill: false,
     replacementNeeded: false,
     replacementRequestedAt: null,
     createdAt: Date.now(),

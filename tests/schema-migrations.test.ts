@@ -808,3 +808,25 @@ describe('016_publication_delivery_state migration', () => {
     }
   });
 });
+
+describe('017_roster_slot_external_fill', () => {
+  it('adds external_fill defaulting to 0 on an existing database with roster slots', () => {
+    const db = new Database(':memory:');
+    try {
+      const index = MIGRATIONS.findIndex((m) => m.name === '017_roster_slot_external_fill');
+      for (const migration of MIGRATIONS.slice(0, index)) db.exec(migration.sql);
+      const pickup = db.prepare(`INSERT INTO pickups (
+        guild_id, created_by, format, start_at, role_limit, status, created_at, updated_at
+      ) VALUES ('g1', 'staff', 'pickup_vs_pickup', 2000000000, 2, 'open', 1, 1) RETURNING id`).get() as { id: number };
+      db.prepare(`INSERT INTO roster_slots (pickup_id, team, role, user_id, staff_assigned, created_at, updated_at)
+        VALUES (?, 'order', 'solo', 'u1', 1, 1, 1)`).run(pickup.id);
+
+      db.exec(MIGRATIONS[index]!.sql);
+
+      expect(db.prepare('SELECT user_id, staff_assigned, external_fill FROM roster_slots').get())
+        .toEqual({ user_id: 'u1', staff_assigned: 1, external_fill: 0 });
+    } finally {
+      db.close();
+    }
+  });
+});

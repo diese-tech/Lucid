@@ -23,6 +23,7 @@ interface RosterSlotRow {
   role: string;
   user_id: string;
   staff_assigned: number;
+  external_fill: number;
   replacement_needed: number;
   replacement_requested_at: number | null;
   created_at: number;
@@ -37,6 +38,7 @@ function hydrate(row: RosterSlotRow): RosterSlot {
     role: row.role as Role,
     userId: row.user_id,
     staffAssigned: row.staff_assigned === 1,
+    externalFill: row.external_fill === 1,
     replacementNeeded: row.replacement_needed === 1,
     replacementRequestedAt: row.replacement_requested_at,
     createdAt: row.created_at,
@@ -126,7 +128,14 @@ export class RosterSlotRepository {
    * over-trusted a stale seat/player list they rendered a moment earlier
    * needs to tell staff exactly what changed, not crash.
    */
-  addFixedSlot(pickupId: number, team: Team, role: Role, userId: string): AddFixedSlotOutcome {
+  addFixedSlot(
+    pickupId: number,
+    team: Team,
+    role: Role,
+    userId: string,
+    opts: { external?: boolean } = {},
+  ): AddFixedSlotOutcome {
+    const external = opts.external === true;
     const now = Date.now();
     const run = this.db.transaction((): AddFixedSlotOutcome => {
       // Re-checked here, not trusted from whatever the caller resolved before
@@ -142,10 +151,14 @@ export class RosterSlotRepository {
         .get(pickupId);
       if (!pickup) return { status: 'pickup_not_open' };
 
-      const stillSignedUp = this.db
-        .prepare('SELECT 1 FROM signups WHERE pickup_id = ? AND user_id = ? LIMIT 1')
-        .get(pickupId, userId);
-      if (!stillSignedUp) return { status: 'user_withdrawn' };
+      // An external fill (staff seating a member who never signed up) has no
+      // signup row by definition; eligibility was checked by the caller.
+      if (!external) {
+        const stillSignedUp = this.db
+          .prepare('SELECT 1 FROM signups WHERE pickup_id = ? AND user_id = ? LIMIT 1')
+          .get(pickupId, userId);
+        if (!stillSignedUp) return { status: 'user_withdrawn' };
+      }
 
       const locationTaken = this.db
         .prepare('SELECT 1 FROM roster_slots WHERE pickup_id = ? AND team = ? AND role = ?')
@@ -159,10 +172,10 @@ export class RosterSlotRepository {
 
       this.db
         .prepare(
-          `INSERT INTO roster_slots (pickup_id, team, role, user_id, staff_assigned, created_at, updated_at)
-           VALUES (?, ?, ?, ?, 1, ?, ?)`,
+          `INSERT INTO roster_slots (pickup_id, team, role, user_id, staff_assigned, external_fill, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 1, ?, ?, ?)`,
         )
-        .run(pickupId, team, role, userId, now, now);
+        .run(pickupId, team, role, userId, external ? 1 : 0, now, now);
 
       // Touch the parent pickup's own updated_at in the same transaction as
       // the insert -- reconcile.ts's startup recovery only re-evaluates
@@ -197,7 +210,9 @@ export class RosterSlotRepository {
    */
   pruneStaleFixedSlots(pickupId: number, eligibleUserIds: ReadonlySet<string>): void {
     const stale = this.forPickup(pickupId).filter(
-      (slot) => slot.staffAssigned && !eligibleUserIds.has(slot.userId),
+      // External fills never had a signup, so the signup pool can't vouch for
+      // them; their eligibility is re-checked at publish instead.
+      (slot) => slot.staffAssigned && !slot.externalFill && !eligibleUserIds.has(slot.userId),
     );
     if (stale.length === 0) return;
     const placeholders = stale.map(() => '?').join(', ');
@@ -222,14 +237,15 @@ export class RosterSlotRepository {
    * is the single point where that flag can be cleared without each flow
    * having to remember to.
    */
-  setOccupant(slotId: number, userId: string, staffAssigned = false): void {
+  setOccupant(slotId: number, userId: string, staffAssigned = false, external = false): void {
+    // An external fill is always staff-assigned too (see migration 017).
     this.db
       .prepare(
         `UPDATE roster_slots
-         SET user_id = ?, staff_assigned = ?, replacement_needed = 0, replacement_requested_at = NULL, updated_at = ?
+         SET user_id = ?, staff_assigned = ?, external_fill = ?, replacement_needed = 0, replacement_requested_at = NULL, updated_at = ?
          WHERE id = ?`,
       )
-      .run(userId, staffAssigned ? 1 : 0, Date.now(), slotId);
+      .run(userId, staffAssigned || external ? 1 : 0, external ? 1 : 0, Date.now(), slotId);
   }
 
   /**
@@ -247,8 +263,9 @@ export class RosterSlotRepository {
       if (!a || !b) throw new Error('Cannot swap: one of the roster slots no longer exists.');
       // Preserve an existing override marker — moving a staff-placed player
       // between slots must not quietly re-subject them to the eligibility check.
-      this.setOccupant(slotAId, b.userId, staffAssigned || b.staffAssigned);
-      this.setOccupant(slotBId, a.userId, staffAssigned || a.staffAssigned);
+      // externalFill moves with the player for the same reason.
+      this.setOccupant(slotAId, b.userId, staffAssigned || b.staffAssigned, b.externalFill);
+      this.setOccupant(slotBId, a.userId, staffAssigned || a.staffAssigned, a.externalFill);
       // A replacement-needed flag belongs to the PLAYER, not the seat: a
       // player who can't play still can't play after staff move them
       // elsewhere on the roster. setOccupant deliberately clears the flag

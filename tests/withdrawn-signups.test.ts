@@ -90,3 +90,10 @@ describe('withdrawnUserIds', () => {
     expect(withdrawnUserIds(pickupId)).toEqual(new Set(['u1']));
   });
 });
+
+describe('withdrawnUserIds with an external fill', () => {
+  it('never flags an external fill, though it has no signup', () => {
+    new RosterSlotRepository(db).addFixedSlot(pickupId, 'pickup', 'solo', 'ext', { external: true });
+    expect(withdrawnUserIds(pickupId)).toEqual(new Set());
+  });
+});

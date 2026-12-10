@@ -92,6 +92,12 @@ export interface RosterSlot {
    */
   staffAssigned: boolean;
   /**
+   * True when staff filled this slot with a member who never signed up
+   * (migration 017). Always staffAssigned too. Exempt from signup checks,
+   * not from the eligibility-role check.
+   */
+  externalFill: boolean;
+  /**
    * True once the seated player has said they can't play (issue #36). The
    * player deliberately stays in the seat — this only marks that staff need
    * to resolve it, so the roster keeps full context until a replacement
