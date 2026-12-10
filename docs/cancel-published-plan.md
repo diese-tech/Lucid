@@ -32,7 +32,7 @@ Ratatoskr does **not** do this. `scoutCancel.ts` refuses a published setup with 
   - record `pickup_cancelled` with `{ fromStatus: 'published' }`;
   - start projections for the signup, review **and roster** surfaces;
   - queue a durable `cancelled_notice` notification.
-- **Public roster post:** rewritten in place. It gets a cancelled marker in the title, the line "This pickup was cancelled by staff.", and Replace Player / Can't Play / Finish greyed out, the same way a finished roster looks. Use the existing projection and recovery machinery so a failed edit gets retried rather than lost.
+- **Public roster post:** collapsed in place to the compact closed form below (✕ cancelled), with no buttons. Use the existing projection and recovery machinery so a failed edit gets retried rather than lost.
 - **Player notice:** one message in the roster channel that mentions each seated player, sent through the notification outbox (new kind). It's skipped if the pickup is no longer cancelled.
 - **Entry points:** the Cancel button in the manage panel for a published pickup, and the `/pickup cancel` picker.
 - **When nobody can replace a player:** once a seat is flagged "replacement needed" (Can't Play), the staff notification and the manage panel offer **Cancel pickup** next to Replace Player. A posted roster is otherwise only editable through Replace, so this is the main reason staff need Cancel. The public roster card gets no new button; cancelling stays staff-only.
@@ -47,9 +47,23 @@ cancellable(guildId): Pickup[]          // status IN ('open','roster_ready','pub
 // db/repositories/types.ts: PickupNotificationKind gains 'cancelled_notice'
 ```
 
+## Compact closed roster posts (requested 2026-12-10)
+
+`#pickup-scrim-rosters` fills up because a finished roster post keeps its full layout and three greyed-out buttons forever. Signup posts already collapse to `✓ Pickup finished · View Final Roster` (`renderFinishedSignupPost`), so roster posts should match. No archive channel.
+
+- When a pickup is finished (manually or by the automatic three-hour finish) or cancelled, the public roster post is edited down to a few lines with **no components**:
+  ```
+  ✓ Pickup finished · #163 · Wed 20:00 · Pickup vs Ark request
+  Pickup: Solo @Flash · Jungle @NinjaXK · Mid @DJL4 · Support @TheVamp · Carry @iKill
+  ```
+  Cancelled pickups use `✕ Pickup cancelled` on the first line. An edit pings nobody. The signup post's "View Final Roster" link still lands on it.
+- The "replacement needed" warnings and the `lucid:roster:<id>` marker line drop from the compact form. Keep the marker only if `message-recovery.ts` still needs it for a terminal pickup; it doesn't, because the terminal paths never call `findOrRepost` for a recorded ID.
+- **Deleted posts are tolerated:** `projectSurface` treats Discord "Unknown Message" (10008) or "Unknown Channel" (10003) on a **finished or cancelled** pickup as resolved (`applied`, note `message-deleted`). Today it leaves the row `pending`, so startup recovery retries a manually deleted post forever. On live pickups the behaviour is unchanged.
+- **Backfill:** a one-off script (`scripts/compact-closed-rosters.ts`) edits existing finished and cancelled roster posts into the compact form, skipping deleted ones. Reconcile only revisits the last 7 days, so older posts need this.
+
 ## Workers
 
-**Order:** this work starts after the open external-fill items land, because both touch `manage.ts`, `pickup-operations.ts` and `schema.ts`. Those items are W4 (`/pickup fill`) and the staff eligibility override. After that, C1 and C2 run in parallel, C2 stacked on C1's contract commit. Merge C1 first.
+**Order:** this work starts after the open external-fill items land, because both touch `manage.ts`, `pickup-operations.ts` and `schema.ts`. Those items are W4 (`/pickup fill`) and the staff eligibility override. After that, C1, C2 and C3 run in parallel, C2 stacked on C1's contract commit. C3 shares no files with them. Merge C1 first; C3 any time.
 
 ### C1 — lifecycle + data
 
@@ -62,9 +76,9 @@ Files: `src/discord/pickup-operations.ts`, `src/db/repositories/pickups.ts`, `sr
 
 ### C2 — Discord surfaces
 
-Files: `src/discord/flows/cancel.ts`, `src/discord/render.ts`, `src/discord/flows/manage.ts`, `src/discord/notifications.ts`, `src/discord/help.ts`, `docs/pickup-command-reference.md`, `docs/ux-flow.md`, tests.
+Files: `src/discord/flows/cancel.ts`, `src/discord/flows/finish.ts`, `src/discord/render.ts`, `src/discord/flows/manage.ts`, `src/discord/notifications.ts`, `src/discord/help.ts`, `docs/pickup-command-reference.md`, `docs/ux-flow.md`, tests.
 
-- `writeCancelledMessages` also projects the roster surface when `rosterMessageId` is set, using a new `renderCancelledRoster` with disabled roster buttons.
+- New `renderClosedRoster(pickup, slots, 'finished' | 'cancelled')` in `render.ts` producing the compact form above. `writeCancelledMessages` projects it to the roster surface when `rosterMessageId` is set, and `writeFinishedMessages` (`flows/finish.ts`, added to C2's files) switches to it with `components: []`.
 - The replacement-needed staff notification and the panel's published view show a **Cancel pickup** button next to Replace Player. It routes to the same Cancel preview.
 - `notifications.ts` delivers `cancelled_notice`: it mentions the seated players, and skips if the pickup isn't `cancelled` or the roster is empty.
 - `manage.ts`:
@@ -72,7 +86,15 @@ Files: `src/discord/flows/cancel.ts`, `src/discord/render.ts`, `src/discord/flow
   - add `published` to the cancel picker's status list;
   - make the published preview text list the players who'll be notified.
 - Help and docs: say staff can cancel after posting, and that players get notified.
-- Tests: roster post rewritten with disabled buttons; the notice is sent once and skipped when not cancelled; the panel shows Cancel on a published pickup; the `/pickup cancel` picker lists published pickups.
+- Tests: finished and cancelled roster posts render compact with no components; the notice is sent once and skipped when not cancelled; the panel shows Cancel on a published pickup; the `/pickup cancel` picker lists published pickups.
+
+### C3 — deleted-post tolerance + backfill
+
+Files: `src/discord/projection.ts`, new `scripts/compact-closed-rosters.ts`, tests.
+
+- In `projectSurface`, resolve 10008 or 10003 as `applied` (note `message-deleted`) when the pickup is `finished` or `cancelled`; otherwise keep the current behaviour.
+- The backfill script imports C2's `renderClosedRoster`, so run it after C2 merges. Make it a dry run by default, with `--apply` to edit, and report counts of edited, skipped (deleted) and failed.
+- Tests: a deleted post on a finished pickup resolves and reconcile stops retrying it; a deleted post on a published pickup still ends `pending`.
 
 ## Open questions (defaults used unless told otherwise)
 
