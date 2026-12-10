@@ -55,7 +55,7 @@ function id(action: typeof Action[keyof typeof Action], session: Session, ...arg
 function button(session: Session, label: string, action: string, style = ButtonStyle.Secondary) {
   return new ButtonBuilder().setCustomId(id(Action.ManageAction, session, action)).setLabel(label).setStyle(style);
 }
-async function currentMember(interaction: Interaction): Promise<GuildMember | null> {
+export async function currentMember(interaction: Pick<Interaction, 'guild' | 'guildId' | 'user'>): Promise<GuildMember | null> {
   if (!interaction.guild || interaction.guild.id !== interaction.guildId) return null;
   try { return await interaction.guild.members.fetch({ user: interaction.user.id, force: true, cache: false }); }
   catch { return null; }
@@ -95,11 +95,14 @@ function navigation(session: Session, picker = false): Row {
     button(session, 'Close', 'close'),
   );
 }
+/** Pickups this member may manage right now; `/pickup fill` autocomplete lists the same set. */
+export function manageablePickups(member: GuildMember, guildId: string, statuses: Pickup['status'][] = ['open', 'roster_ready', 'published']): Pickup[] {
+  return new PickupRepository().listByStatus(statuses, { guildId, limit: 1_000_000 }).filter(p => allowed(member, p, guildId));
+}
 async function picker(interaction: Interaction, session: Session, member: GuildMember): Promise<void> {
   session.pickupId = null; session.version = null;
   session.mode = 'picker'; session.proposal = undefined;
-  const pickups = new PickupRepository().listByStatus(session.intent === 'cancel' ? ['open','roster_ready'] : ['open', 'roster_ready', 'published'], { guildId: session.guildId, limit: 1_000_000 })
-    .filter(p => allowed(member, p, session.guildId));
+  const pickups = manageablePickups(member, session.guildId, session.intent === 'cancel' ? ['open','roster_ready'] : undefined);
   const pages = Math.max(1, Math.ceil(pickups.length / 25));
   session.page = Math.max(0, Math.min(session.page, pages - 1));
   const visible = pickups.slice(session.page * 25, (session.page + 1) * 25);
@@ -234,6 +237,65 @@ async function preview(interaction: Interaction, session: Session, pickup: Picku
       button(session, 'Back', 'home'), button(session, 'Close', 'close'),
     ),
   ]);
+}
+
+/**
+ * The single candidate check + preview for seating/replacing one member. The panel's pickers and
+ * `/pickup fill` both end here, so any eligibility rule change applies to both.
+ */
+// Both callers go through this object, so a test can prove the panel and `/pickup fill` share it.
+export const candidateChecks = { previewCandidate };
+async function previewCandidate(interaction: Interaction, session: Session, pickup: Pickup, userId: string | undefined): Promise<void> {
+  const source = session.candidateKind === 'replace' ? new RosterSlotRepository().byId(session.sourceSlotId!) : null;
+  const location = source ?? session.location;
+  if (!userId || !location) { await say(interaction, 'That candidate selection expired.', [navigation(session)]); return; }
+  if (new RosterSlotRepository().userIds(pickup.id).includes(userId)) {
+    await say(interaction, `<@${userId}> is already on this roster.`, [navigation(session)]); return;
+  }
+  const check = await verifyCurrentCandidate(interaction.guild, userId, pickup.eligibilityRoleIds);
+  if (!check.ok) { await say(interaction, candidateRefusalMessage(check.reason, userId), [navigation(session)]); return; }
+  const external = !new SignupRepository().hasAnySignup(pickup.id, userId);
+  const offRole = !external && !new SignupRepository().hasSignedUpFor(pickup.id, userId, location.role);
+  // Draft replace only accepts a signup for the slot's role or Fill (commitRosterChange refuses the rest).
+  if (offRole && source && pickup.status !== 'published') {
+    await say(interaction, `<@${userId}> signed up for other roles, not ${ROLE_LABELS[location.role]} or Fill. Use Swap or Change Role instead.`, [navigation(session)]); return;
+  }
+  const change: RosterChangeRequest['change'] = source ? { kind: 'replace', slotId: source.id, userId, external } : { kind: 'seat', team: location.team, role: location.role, userId, external };
+  await preview(interaction, session, pickup, change,
+    `${source ? `Replace <@${source.userId}> with` : 'Seat'} <@${userId}> at ${TEAM_LABELS[location.team]} · ${ROLE_LABELS[location.role]}.`
+    + (external ? `\n⚠️ <@${userId}> has not signed up — staff fill.` : offRole ? '\n⚠️ This is an off-role staff override.' : ''));
+}
+
+/**
+ * `/pickup fill` shortcut: opens a private workspace straight at the panel's candidate step and
+ * runs the same `previewCandidate`, so it ends in the same Confirm and the same commit path.
+ * `seat` is `team:role` for an open seat (status open) or a slot id (roster_ready/published).
+ */
+export async function handleFillShortcut(interaction: ChatInputCommandInteraction, pickupId: number, seat: string, userId: string): Promise<void> {
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  const member = await currentMember(interaction);
+  const pickup = new PickupRepository().byId(pickupId);
+  if (!member || !pickup || !allowed(member, pickup, interaction.guildId!)) {
+    await say(interaction, 'You are not currently authorized to manage that pickup. No changes were made.'); return;
+  }
+  if (['publishing', 'repairing', 'uncertain'].includes(pickup.publicationStatus)
+    || new PickupProjectionRepository().blockingForPickup(pickup.id, pickup.version).length > 0) {
+    await say(interaction, 'Delivery is unsettled. Run `/pickup manage` and use Repair Delivery first. No changes were made.'); return;
+  }
+  const slots = new RosterSlotRepository().forPickup(pickup.id);
+  let target: Pick<Session, 'candidateKind' | 'location' | 'sourceSlotId'> | null = null;
+  if (pickup.status === 'open') {
+    const [team, role] = seat.split(':');
+    if (team && role && isTeam(team) && isRole(role) && teamsForFormat(pickup.format).includes(team)
+      && !slots.some(s => s.team === team && s.role === role)) target = { candidateKind: 'seat', location: { team, role } };
+  } else if (pickup.status === 'roster_ready' || pickup.status === 'published') {
+    const slot = slots.find(s => String(s.id) === seat);
+    if (slot) target = { candidateKind: 'replace', sourceSlotId: slot.id };
+  }
+  if (!target) { await say(interaction, 'That seat is no longer available. Pick it again from the list, or run `/pickup manage`. No changes were made.'); return; }
+  const session = newSession(interaction);
+  Object.assign(session, target, { pickupId: pickup.id, version: pickup.version, mode: 'candidate' as const });
+  await initializeWorkspace(interaction, session, () => candidateChecks.previewCandidate(interaction, session, pickup, userId), Action.Manage);
 }
 
 async function prepareShuffle(interaction: Interaction, session: Session, pickup: Pickup): Promise<void> {
@@ -473,27 +535,7 @@ export async function handleManageComponent(interaction: MessageComponentInterac
       if (!team || !role || !isTeam(team) || !isRole(role)) { await say(interaction, 'That seat is not valid.', [navigation(session)]); return; }
       session.location = { team, role }; session.candidateKind = 'seat'; session.page = 0; await candidatePicker(interaction, session, pickup); return;
     }
-    if (session.mode === 'candidate') {
-      const userId = interaction.values[0];
-      const source = session.candidateKind === 'replace' ? new RosterSlotRepository().byId(session.sourceSlotId!) : null;
-      const location = source ?? session.location;
-      if (!userId || !location) { await say(interaction, 'That candidate selection expired.', [navigation(session)]); return; }
-      if (new RosterSlotRepository().userIds(pickup.id).includes(userId)) {
-        await say(interaction, `<@${userId}> is already on this roster.`, [navigation(session)]); return;
-      }
-      const check = await verifyCurrentCandidate(interaction.guild, userId, pickup.eligibilityRoleIds);
-      if (!check.ok) { await say(interaction, candidateRefusalMessage(check.reason, userId), [navigation(session)]); return; }
-      const external = !new SignupRepository().hasAnySignup(pickup.id, userId);
-      const offRole = !external && !new SignupRepository().hasSignedUpFor(pickup.id, userId, location.role);
-      // Draft replace only accepts a signup for the slot's role or Fill (commitRosterChange refuses the rest).
-      if (offRole && source && pickup.status !== 'published') {
-        await say(interaction, `<@${userId}> signed up for other roles, not ${ROLE_LABELS[location.role]} or Fill. Use Swap or Change Role instead.`, [navigation(session)]); return;
-      }
-      const change: RosterChangeRequest['change'] = source ? { kind: 'replace', slotId: source.id, userId, external } : { kind: 'seat', team: location.team, role: location.role, userId, external };
-      await preview(interaction, session, pickup, change,
-        `${source ? `Replace <@${source.userId}> with` : 'Seat'} <@${userId}> at ${TEAM_LABELS[location.team]} · ${ROLE_LABELS[location.role]}.`
-        + (external ? `\n⚠️ <@${userId}> has not signed up — staff fill.` : offRole ? '\n⚠️ This is an off-role staff override.' : '')); return;
-    }
+    if (session.mode === 'candidate') { await candidateChecks.previewCandidate(interaction, session, pickup, interaction.values[0]); return; }
     const slot = new RosterSlotRepository().byId(Number(interaction.values[0]));
     if (!slot || slot.pickupId !== pickup.id) { await say(interaction, 'That slot is not part of this pickup.', [navigation(session)]); return; }
     if (session.mode === 'replace_slot') { session.sourceSlotId = slot.id; session.candidateKind = 'replace'; session.page = 0; await candidatePicker(interaction, session, pickup); return; }

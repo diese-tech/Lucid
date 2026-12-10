@@ -14,6 +14,7 @@ import { handleConfigAutocomplete, handleConfigCommand, handleConfigComponent } 
 import { handleCreateCommand, handleCreateComponent, handleCreateModal } from './flows/create.js';
 import { handleManageCommand, handleManageEntry, handleManageComponent, handleObsoleteContinuation } from './flows/manage.js';
 import { handleAvailabilityComponent } from './flows/availability.js';
+import { handleFillAutocomplete, handleFillCommand } from './flows/fill.js';
 import {
   handleSpaceAutocomplete,
   handleSpaceCommand,
@@ -99,6 +100,8 @@ export async function routeInteraction(interaction: Interaction): Promise<void> 
       if (interaction.commandName !== 'pickup') return;
       if (interaction.options.getSubcommandGroup(false) === 'space') {
         await handleSpaceAutocomplete(interaction);
+      } else if (interaction.options.getSubcommand(false) === 'fill') {
+        await handleFillAutocomplete(interaction);
       } else {
         await handleConfigAutocomplete(interaction);
       }
@@ -120,6 +123,7 @@ export async function routeInteraction(interaction: Interaction): Promise<void> 
       else if (sub === 'config') await handleConfigCommand(interaction);
       else if (sub === 'cancel') await handleManageCommand(interaction, 'cancel');
       else if (sub === 'manage') await handleManageCommand(interaction);
+      else if (sub === 'fill') await handleFillCommand(interaction);
       return;
     }
 

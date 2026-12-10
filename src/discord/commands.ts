@@ -33,6 +33,20 @@ export const pickupCommand = new SlashCommandBuilder()
   )
   .addSubcommand((sub) =>
     sub
+      .setName('fill')
+      .setDescription('Shortcut: seat or replace a player without opening the manage panel.')
+      .addStringOption((option) =>
+        option.setName('pickup').setDescription('The pickup to change.').setRequired(true).setAutocomplete(true),
+      )
+      .addStringOption((option) =>
+        option.setName('seat').setDescription('An open seat, or the player to replace.').setRequired(true).setAutocomplete(true),
+      )
+      .addUserOption((option) =>
+        option.setName('member').setDescription('Any server member; eligibility is still checked.').setRequired(true),
+      ),
+  )
+  .addSubcommand((sub) =>
+    sub
       .setName('config')
       .setDescription('Set the timezone and signup emojis for this server.')
       // Guarded again in the handler; this only hides it in the client UI.
