@@ -579,6 +579,16 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE roster_slots ADD COLUMN external_fill INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    name: '018_roster_slot_eligibility_override',
+    sql: `
+      -- Marks a staff-assigned slot whose occupant lacks the pickup's
+      -- eligibility role: staff chose to seat them anyway after a warning.
+      -- Such a slot is exempt from every eligibility-role check (prune,
+      -- confirm-time recheck, publish), not from membership or bot checks.
+      ALTER TABLE roster_slots ADD COLUMN eligibility_override INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 export function migrate(db: Database.Database): void {

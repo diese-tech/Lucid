@@ -74,6 +74,15 @@ describe('pickup operation transaction', () => {
     expect(new PickupRepository().byId(pickup.id)?.version).toBe(pickup.version + 1);
     expect(() => commitRosterChange(request)).toThrow('changed');
   });
+  it('persists a staff eligibility override and records it in the event', () => {
+    const space = seedSpace(db, { guildId: 'guild' });
+    const pickup = new PickupRepository().create({ guildId: 'guild', createdBy: 'actor', format: 'pickup_vs_premade', startAt: 1000, roleLimit: 2, ...spaceSnapshot(space) });
+    new SignupRepository().add(pickup.id, 'norole', 'solo', 2);
+    commitRosterChange({ actorId: 'actor', guildId: 'guild', pickupId: pickup.id, expectedVersion: pickup.version,
+      change: { kind: 'seat', team: 'pickup', role: 'solo', userId: 'norole', overrideEligibility: true } });
+    expect(new RosterSlotRepository().forPickup(pickup.id)).toEqual([expect.objectContaining({ userId: 'norole', eligibilityOverride: true })]);
+    expect(new PickupEventRepository().forPickup(pickup.id).at(-1)?.payload).toMatchObject({ eligibilityOverride: true });
+  });
   it('seats an external fill with no signup and records it in the event', () => {
     const space = seedSpace(db, { guildId: 'guild' });
     const pickup = new PickupRepository().create({ guildId: 'guild', createdBy: 'actor', format: 'pickup_vs_premade', startAt: 1000, roleLimit: 2, ...spaceSnapshot(space) });

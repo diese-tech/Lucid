@@ -247,10 +247,10 @@ async function eligibilityContext(
   }
 }
 
-/** Checks every occupant, external fills included (they skip only the signup checks). */
+/** Checks every occupant, external fills included (they skip only the signup checks); staff eligibility overrides are exempt. */
 async function ineligibleRosterUserIds(client: Client, pickup: Pickup): Promise<Set<string>> {
   if (pickup.eligibilityRoleIds.length === 0) return new Set();
-  const slots = new RosterSlotRepository().forPickup(pickup.id);
+  const slots = new RosterSlotRepository().forPickup(pickup.id).filter((slot) => !slot.eligibilityOverride);
   try {
     const guild = await client.guilds.fetch(pickup.guildId);
     const eligible = await resolveEligibleUserIds(

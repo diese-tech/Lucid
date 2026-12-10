@@ -253,17 +253,20 @@ async function previewCandidate(interaction: Interaction, session: Session, pick
     await say(interaction, `<@${userId}> is already on this roster.`, [navigation(session)]); return;
   }
   const check = await verifyCurrentCandidate(interaction.guild, userId, pickup.eligibilityRoleIds);
-  if (!check.ok) { await say(interaction, candidateRefusalMessage(check.reason, userId), [navigation(session)]); return; }
+  // Authorized staff may seat someone without the eligibility role, after a warning; membership/bot still refuse.
+  const overrideEligibility = !check.ok && check.reason === 'ineligible';
+  if (!check.ok && !overrideEligibility) { await say(interaction, candidateRefusalMessage(check.reason, userId), [navigation(session)]); return; }
   const external = !new SignupRepository().hasAnySignup(pickup.id, userId);
   const offRole = !external && !new SignupRepository().hasSignedUpFor(pickup.id, userId, location.role);
   // Draft replace only accepts a signup for the slot's role or Fill (commitRosterChange refuses the rest).
   if (offRole && source && pickup.status !== 'published') {
     await say(interaction, `<@${userId}> signed up for other roles, not ${ROLE_LABELS[location.role]} or Fill. Use Swap or Change Role instead.`, [navigation(session)]); return;
   }
-  const change: RosterChangeRequest['change'] = source ? { kind: 'replace', slotId: source.id, userId, external } : { kind: 'seat', team: location.team, role: location.role, userId, external };
+  const change: RosterChangeRequest['change'] = source ? { kind: 'replace', slotId: source.id, userId, external, overrideEligibility } : { kind: 'seat', team: location.team, role: location.role, userId, external, overrideEligibility };
   await preview(interaction, session, pickup, change,
     `${source ? `Replace <@${source.userId}> with` : 'Seat'} <@${userId}> at ${TEAM_LABELS[location.team]} · ${ROLE_LABELS[location.role]}.`
-    + (external ? `\n⚠️ <@${userId}> has not signed up — staff fill.` : offRole ? '\n⚠️ This is an off-role staff override.' : ''));
+    + (external ? `\n⚠️ <@${userId}> has not signed up — staff fill.` : offRole ? '\n⚠️ This is an off-role staff override.' : '')
+    + (overrideEligibility ? `\n⚠️ <@${userId}> does not hold this pickup's eligibility role — staff override.` : ''));
 }
 
 /**
@@ -334,10 +337,13 @@ async function confirm(interaction: MessageComponentInteraction, session: Sessio
       : change.kind === 'shuffle' ? change.slots.map(s => s.userId)
       : change.kind === 'seat' || change.kind === 'replace' ? [change.userId]
       : change.kind === 'publish' ? slots.userIds(pickup.id) : [];
+    // Players staff already chose to seat without the eligibility role keep that override.
+    const overridden = new Set(slots.forPickup(pickup.id).filter(s => s.eligibilityOverride).map(s => s.userId));
+    if ((change.kind === 'seat' || change.kind === 'replace') && change.overrideEligibility) overridden.add(change.userId);
     for (const userId of users) {
       if (!userId) throw new OperationRefused('That roster slot no longer exists.');
       const check = await verifyCurrentCandidate(interaction.guild, userId, pickup.eligibilityRoleIds);
-      if (!check.ok) throw new OperationRefused(candidateRefusalMessage(check.reason, userId));
+      if (!check.ok && !(check.reason === 'ineligible' && overridden.has(userId))) throw new OperationRefused(candidateRefusalMessage(check.reason, userId));
     }
     const member = await currentMember(interaction);
     const current = new PickupRepository().byId(pickup.id);

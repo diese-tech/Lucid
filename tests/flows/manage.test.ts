@@ -546,15 +546,24 @@ describe('private pickup management', () => {
       await click(controls(previewed).find(c => c.label === 'Confirm').custom_id);
       expect(commitRosterChange).toHaveBeenLastCalledWith(expect.objectContaining({ change: expect.objectContaining({ userId: 'bench', external: false }) }));
     });
-    it.each(['bot', 'ineligible', 'rostered', 'stale'] as const)('refuses a %s member pick without a preview', async reason => {
+    it('offers an eligibility override with a warning and confirms it with overrideEligibility: true', async () => {
+      const { p, picker } = await memberPicker('roster_ready');
+      db.prepare('UPDATE pickups SET eligibility_role_ids = ? WHERE id = ?').run(JSON.stringify(['vetted']), p.id);
+      const previewed = await pick(picker.custom_id, 'outsider');
+      expect(previewed.content).toContain("⚠️ <@outsider> does not hold this pickup's eligibility role — staff override.");
+      vi.mocked(commitRosterChange).mockImplementationOnce(() => undefined as never);
+      await click(controls(previewed).find(c => c.label === 'Confirm').custom_id);
+      expect(commitRosterChange).toHaveBeenCalledWith(expect.objectContaining({
+        change: expect.objectContaining({ userId: 'outsider', external: true, overrideEligibility: true }) }));
+    });
+    it.each(['bot', 'rostered', 'stale'] as const)('refuses a %s member pick without a preview', async reason => {
       const { p, picker } = await memberPicker('roster_ready');
       const original = vi.mocked(guild.members.fetch).getMockImplementation()!;
       if (reason === 'bot') vi.mocked(guild.members.fetch).mockImplementation(async (arg: any) => arg?.user === 'outsider' ? mockMember({ id: 'outsider', bot: true }) : original(arg));
-      if (reason === 'ineligible') db.prepare('UPDATE pickups SET eligibility_role_ids = ? WHERE id = ?').run(JSON.stringify(['vetted']), p.id);
       if (reason === 'stale') new PickupRepository().bumpVersion(p.id, p.version);
       const userId = reason === 'rostered' ? new RosterSlotRepository().forPickup(p.id)[1]!.userId : 'outsider';
       const refused = await pick(picker.custom_id, userId);
-      expect(refused.content).toMatch({ bot: /bot account/, ineligible: /eligibility roles/, rostered: /already on this roster/, stale: /selection changed/ }[reason]);
+      expect(refused.content).toMatch({ bot: /bot account/, rostered: /already on this roster/, stale: /selection changed/ }[reason]);
       expect(controls(refused).some(c => c.label === 'Confirm')).toBe(false);
       expect(commitRosterChange).not.toHaveBeenCalled();
     });
