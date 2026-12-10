@@ -39,6 +39,8 @@ Publish teams
 Replace players if needed
 ```
 
+Staff can seat or replace a slot with any eligible server member, even one who never signed up, by typing their name in Seat Player or Replace Player. The fill is marked "(staff fill)" and stays pinned until staff change it or Shuffle.
+
 Lucid uses durable SQLite state for pickup lifecycle data. Discord messages and components are interaction surfaces, not the only source of truth for active workflows.
 
 ## Quick Start

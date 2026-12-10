@@ -20,6 +20,7 @@ import {
   renderExpandedPublishedCard,
   renderFinishedCard,
   renderFinishedSignupPost,
+  renderPublicRoster,
   renderReviewCard,
   rosterNavLinks,
 } from '../src/discord/render.js';
@@ -363,5 +364,39 @@ describe('renderFinishedCard -- issue #37', () => {
     expect(embed.description).not.toContain('Automatically finished');
     expect(embed.description).not.toContain('Finished by');
     expect(embed.description).toContain('attribution not recorded');
+  });
+});
+
+describe('staff fill marker', () => {
+  const slots = [
+    baseSlot({ id: 1, userId: 'outsider', staffAssigned: true, externalFill: true }),
+    baseSlot({ id: 2, team: 'chaos', userId: 'signed-up', staffAssigned: true }),
+  ];
+
+  it('marks only externalFill slots on review and roster cards', () => {
+    const pickup = basePickup({ status: 'published' });
+    for (const text of [
+      renderReviewCard(pickup, slots).description,
+      renderExpandedPublishedCard(pickup, slots, []).description,
+      renderPublicRoster(pickup, slots),
+    ]) {
+      expect(text).toContain('<@outsider> (staff fill)');
+      expect(text).not.toContain('<@signed-up> (staff fill)');
+    }
+  });
+
+  it('marks the control card from externalFillUserIds', () => {
+    const working: WorkingRosterResult = {
+      complete: false,
+      slots: [
+        { team: 'order', role: 'solo', userId: 'outsider' },
+        { team: 'chaos', role: 'solo', userId: 'signed-up' },
+      ],
+      missingLocations: [],
+      unseatedUserIds: [],
+    };
+    const embed = renderControlCard(basePickup(), working, [], { externalFillUserIds: new Set(['outsider']) });
+    expect(embed.description).toContain('<@outsider> (staff fill)');
+    expect(embed.description).not.toContain('<@signed-up> (staff fill)');
   });
 });

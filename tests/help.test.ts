@@ -25,6 +25,7 @@ describe('/help', () => {
       'Shuffle',
       'Publish',
       'Replace Player',
+      "type any server member's name",
       'Confirm',
       'Repair Delivery',
       'refresh is pending',

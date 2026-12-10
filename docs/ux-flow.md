@@ -332,3 +332,41 @@ Example:
 `Roster updated: @NewPlayer replaces @OldPlayer at Support.`
 
 The replacement automatically inherits the outgoing player's team and role slot.
+
+# 13. Staff Fill (Non-Signup Player)
+
+When nobody eligible is left on the signup list, staff can seat a member who
+never signed up. It works in **Seat Player** (collecting signups) and
+**Replace Player** (roster ready and published) in the Manage workspace.
+
+## Step 1: Type the Member
+
+Next to the signup list, the coordinator types any server member's name in the
+member selector. The selector still appears when the signup list is empty.
+
+## Step 2: Checks
+
+Lucid refuses a bot, someone already on the roster, or a member without the
+pickup's eligibility role. The eligibility role always applies, even to a
+staff fill.
+
+## Step 3: Confirmation
+
+The preview warns:
+
+`⚠️ @Player has not signed up — staff fill.`
+
+Actions:
+
+- Confirm
+- Back
+
+## Step 4: Result
+
+- The seat is pinned like any manual assignment and survives signup changes.
+- It does not block Publish; Publish is still blocked if the member loses the
+  eligibility role.
+- Roster, review and control cards show **(staff fill)** after the player.
+- **Shuffle** regenerates from signups and drops staff fills. Its preview
+  lists the fills it will drop.
+- Replacing a staff fill with a signed-up player clears the marker.

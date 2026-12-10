@@ -180,13 +180,16 @@ export function renderSignupPost(input: SignupPostInput): string {
   return lines.join('\n');
 }
 
-function slotsByTeam(slots: SlotAssignment[], team: Team): Map<Role, string> {
-  const map = new Map<Role, string>();
+function slotsByTeam(slots: SlotAssignment[], team: Team): Map<Role, SlotAssignment> {
+  const map = new Map<Role, SlotAssignment>();
   for (const slot of slots) {
-    if (slot.team === team) map.set(slot.role, slot.userId);
+    if (slot.team === team) map.set(slot.role, slot);
   }
   return map;
 }
+
+/** Shown after a seat staff filled with a member who never signed up. */
+export const STAFF_FILL_MARKER = ' (staff fill)';
 
 export interface RosterRenderOptions {
   /** User IDs whose signup vanished after the draft was generated. */
@@ -199,6 +202,11 @@ export interface RosterRenderOptions {
    * "nobody was ever here".
    */
   replacementNeededUserIds?: Set<string>;
+  /**
+   * Occupants staff seated without a signup, for slot lists that have lost
+   * RosterSlot.externalFill (e.g. a working roster's SlotAssignment[]).
+   */
+  externalFillUserIds?: ReadonlySet<string>;
   bold?: boolean;
   /** The pickup has been explicitly closed out -- see flows/finish.ts. */
   finished?: boolean;
@@ -216,9 +224,10 @@ function renderTeamBlock(
   const lines = [`### ${TEAM_LABELS[team]}`];
 
   for (const role of ROLES) {
-    const userId = occupants.get(role);
+    const slot = occupants.get(role);
+    const userId = slot?.userId;
     const label = options.bold ? `**${ROLE_LABELS[role]}:**` : `${ROLE_LABELS[role]}:`;
-    if (!userId) {
+    if (!slot || !userId) {
       // Working roster and review-card renders share this label -- an
       // OPEN seat here is a real, currently-unfilled location, not the
       // placeholder emptiness a not-yet-generated card would show.
@@ -240,7 +249,9 @@ function renderTeamBlock(
         : options.replacementNeededUserIds?.has(userId)
           ? ' ⚠️ replacement needed'
           : '';
-    lines.push(`${label} <@${userId}>${warning}`);
+    const externalFill =
+      ('externalFill' in slot && slot.externalFill === true) || options.externalFillUserIds?.has(userId);
+    lines.push(`${label} <@${userId}>${externalFill ? STAFF_FILL_MARKER : ''}${warning}`);
   }
   return lines;
 }
@@ -413,6 +424,8 @@ export interface ControlCardOptions {
    * eligible signups" reading — see review.ts's eligibilityContext.
    */
   eligibilityError?: 'role-missing' | 'lookup-failed' | null;
+  /** Seated members staff filled without a signup -- working.slots doesn't carry the flag. */
+  externalFillUserIds?: ReadonlySet<string>;
 }
 
 /** "Solo, Support" / "Fill" — a signed-up player's declared roles, ROLES order, Fill last. */
@@ -485,7 +498,7 @@ export function renderControlCard(
   lines.push(seatedSummary, '');
 
   for (const team of teamsForFormat(pickup.format)) {
-    lines.push(...renderTeamBlock(working.slots, team));
+    lines.push(...renderTeamBlock(working.slots, team, { externalFillUserIds: options.externalFillUserIds }));
     lines.push('');
   }
 
