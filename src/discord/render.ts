@@ -675,6 +675,30 @@ export function renderFinishedSignupPost(pickup: Pickup): string {
   return lines.join('\n');
 }
 
+const CLOSED_TEAM_LABELS: Record<Team, string> = { order: 'Order', chaos: 'Chaos', pickup: 'Pickup' };
+
+/**
+ * The compact public roster post for a finished or cancelled pickup
+ * (docs/cancel-published-plan.md): one header line, one line per rostered
+ * team, no components. Works for both formats via teamsForFormat. An edit
+ * never pings, so the mentions are safe.
+ */
+export function renderClosedRoster(pickup: Pickup, slots: readonly RosterSlot[], outcome: 'finished' | 'cancelled'): string {
+  const matchup = pickup.format === 'pickup_vs_pickup'
+    ? 'Order vs Chaos'
+    : `Pickup vs ${pickup.premadeName?.trim() || 'Premade'}`;
+  const head = outcome === 'finished' ? '✓ Pickup finished' : '✕ Pickup cancelled';
+  const lines = [`${head} · #${pickup.id} · ${discordShortTime(pickup.startAt)} · ${matchup}`];
+  for (const team of teamsForFormat(pickup.format)) {
+    const seats = ROLES.map((role) => {
+      const slot = slots.find((s) => s.team === team && s.role === role);
+      return `${ROLE_LABELS[role]} ${slot ? `<@${slot.userId}>` : '—'}`;
+    });
+    lines.push(`${CLOSED_TEAM_LABELS[team]}: ${seats.join(' · ')}`);
+  }
+  return lines.join('\n');
+}
+
 /**
  * The public notice posted when a replacement lands (issue #36).
  *
