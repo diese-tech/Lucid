@@ -29,6 +29,9 @@ describe('/help', () => {
       'Confirm',
       'Repair Delivery',
       'refresh is pending',
+      'after the roster is posted',
+      'Cancel pickup',
+      'collapse',
     ]) {
       expect(rendered).toContain(expected);
     }

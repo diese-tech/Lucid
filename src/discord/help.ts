@@ -29,11 +29,11 @@ function helpEmbed(): EmbedBuilder {
         value: [
           '`/pickup manage` — reopen an active pickup you are authorized to manage.',
           '**Manage** on the current staff card opens a private workspace with the full roster and valid actions.',
-          '`/pickup cancel` — choose an open pickup and confirm its cancellation.',
+          '`/pickup cancel` — choose a pickup and confirm its cancellation, even after the roster is posted. Seated players get one ping.',
           'When enough eligible players react, use the staff review card to **Shuffle**, edit, and **Publish** the roster.',
           'After publication, use **Replace Player** on the public roster when someone drops.',
           "In **Seat Player** and **Replace Player**, staff can also type any server member's name, signed up or not. The pickup's eligibility role still applies. That staff fill stays pinned through signup changes and is marked (staff fill); **Shuffle** drops it.",
-          "Rostered players can press **Can't Play** there themselves — that flags their seat for staff and alerts the organizer, without removing them from the roster.",
+          "Rostered players can press **Can't Play** there themselves — that flags their seat for staff and alerts the organizer, without removing them from the roster. If nobody can fill it, use **Cancel pickup** in Manage.",
         ].join('\n'),
       },
       {
@@ -44,6 +44,7 @@ function helpEmbed(): EmbedBuilder {
           '**Retry Publication** follows a confirmed failure. **Repair Delivery** reconciles an uncertain send before retrying.',
           'If Lucid says a change was saved but Discord refresh is pending, repair delivery instead of repeating the change.',
           'Pickup Space staff roles or server Administrator authorize management; access is rechecked on every action.',
+          'Finished and cancelled rosters collapse to a short post with no buttons.',
         ].join('\n'),
       },
       {

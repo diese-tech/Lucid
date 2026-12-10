@@ -15,12 +15,12 @@ import { PickupNotificationRepository } from '../../src/db/repositories/pickup-n
 import { PickupProjectionRepository } from '../../src/db/repositories/pickup-projections.js';
 import { seedSpace, spaceSnapshot } from '../helpers/fixtures.js';
 import { validateDiscordPayload } from '../helpers/discord-payload.js';
-import { commitRosterChange } from '../../src/discord/pickup-operations.js';
+import { commitLifecycleChange, commitRosterChange } from '../../src/discord/pickup-operations.js';
 
 // Spy, real behaviour by default: external-fill persistence lands with W1, so those tests stub one call.
 vi.mock('../../src/discord/pickup-operations.js', async importOriginal => {
   const actual = await importOriginal<typeof import('../../src/discord/pickup-operations.js')>();
-  return { ...actual, commitRosterChange: vi.fn(actual.commitRosterChange) };
+  return { ...actual, commitRosterChange: vi.fn(actual.commitRosterChange), commitLifecycleChange: vi.fn(actual.commitLifecycleChange) };
 });
 
 let db: Database.Database;
@@ -485,6 +485,48 @@ describe('private pickup management', () => {
     expect(new PickupRepository().byId(p.id)).toEqual(before);
     expect(new RosterSlotRepository().forPickup(p.id)).toEqual(slots);
     expect(new PickupEventRepository().forPickup(p.id)).toEqual([]);
+  });
+
+  describe('cancelling a published pickup', () => {
+    function published(format: 'pickup_vs_pickup' | 'pickup_vs_premade' = 'pickup_vs_premade') {
+      const p = pickup(format); new PickupRepository().transitionStatus(p.id, 'roster_ready', 'published');
+      new PickupRepository().setMessageIds(p.id, { rosterMessageId: `roster-${p.id}` });
+      return new PickupRepository().byId(p.id)!;
+    }
+    it('shows a danger Cancel on a published pickup, labelled Cancel pickup once a seat needs a replacement', async () => {
+      const p = published();
+      const plain = controls((await open(p)).output);
+      const labels = plain.filter(c => c.custom_id).map(c => c.label);
+      expect(labels.slice(0, 4)).toEqual(['Swap', 'Replace', 'Cancel', 'Finish']);
+      expect(plain.find(c => c.label === 'Cancel').style).toBe(4);
+      const slot = new RosterSlotRepository().forPickup(p.id)[0]!;
+      new RosterSlotRepository().markReplacementNeeded(slot.id, slot.userId);
+      const flagged = controls((await open(new PickupRepository().byId(p.id)!)).output).map(c => c.label);
+      expect(flagged.slice(0, 4)).toEqual(['Swap', 'Replace', 'Cancel pickup', 'Finish']);
+    });
+    it('/pickup cancel lists published pickups', async () => {
+      const p = published();
+      const entry = command(); await handleManageCommand(entry, 'cancel');
+      const select = controls(payload(entry)).find(c => c.type === 3);
+      expect(select.options.map((o: any) => o.value)).toEqual([String(p.id)]);
+    });
+    it.each(['pickup_vs_pickup', 'pickup_vs_premade'] as const)('previews the players to notify, then collapses the %s roster post', async format => {
+      const p = published(format);
+      const roster = mockMessage({ id: p.rosterMessageId! });
+      client = mockClient({ guilds: { [guildId]: guild }, channels: { [p.rosterChannelId!]: mockTextChannel({ id: p.rosterChannelId!, guildId, messages: { [roster.id]: roster } }) } });
+      // C1 owns the published -> cancelled commit; stand in for it here.
+      vi.mocked(commitLifecycleChange).mockImplementationOnce(() => { new PickupRepository().transitionStatus(p.id, 'published', 'cancelled'); return undefined as never; });
+      const { output } = await open(p);
+      const proposed = await click(controls(output).find(c => c.label === 'Cancel').custom_id);
+      const text = JSON.stringify(payload(proposed));
+      for (const userId of new RosterSlotRepository().userIds(p.id)) expect(text).toContain(`<@${userId}>`);
+      expect(new PickupRepository().byId(p.id)?.status).toBe('published');
+      await click(controls(payload(proposed)).find(c => c.label === 'Confirm').custom_id);
+      expect(commitLifecycleChange).toHaveBeenCalledWith(expect.objectContaining({ kind: 'cancel', pickupId: p.id }));
+      const [edit] = roster.edit.mock.calls.at(-1)! as [{ content: string; components: unknown[] }];
+      expect(edit.content.startsWith('✕ Pickup cancelled')).toBe(true);
+      expect(edit.components).toEqual([]);
+    });
   });
 
   describe('staff external fill', () => {

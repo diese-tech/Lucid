@@ -29,6 +29,7 @@ import { textChannel } from './channels.js';
 import { classifyProjectionFailure } from './projection.js';
 import {
   renderAvailabilityAlert,
+  renderCancelledNotice,
   renderReplacementNotice,
   renderRosterReadyNotice,
   renderRosterReminder,
@@ -84,9 +85,21 @@ function resolveNotification(notification: PickupNotification, now: number): Not
     case 'roster_ready':
       return resolveRosterReady(notification);
     case 'cancelled_notice':
-      // Placeholder until C2 (docs/cancel-published-plan.md) adds delivery.
-      return { status: 'skip', reason: 'cancelled_notice_not_implemented' };
+      return resolveCancelledNotice(notification);
   }
+}
+
+/** Key shape: `cancelled_notice:<pickupId>`. One ping to whoever was seated when it was cancelled. */
+function resolveCancelledNotice(notification: PickupNotification): NotificationResolution {
+  const pickup = new PickupRepository().byId(notification.pickupId);
+  if (!pickup) return { status: 'skip', reason: 'pickup_gone' };
+  if (pickup.status !== 'cancelled') return { status: 'skip', reason: `pickup_${pickup.status}` };
+  const userIds = new RosterSlotRepository().userIds(pickup.id);
+  if (userIds.length === 0) return { status: 'skip', reason: 'empty_roster' };
+  return {
+    status: 'deliver',
+    payload: { content: renderCancelledNotice({ pickup, userIds }), allowedUserIds: userIds, allowedRoleIds: [] },
+  };
 }
 
 /** Key shape: `roster_ready:<pickupId>`. */

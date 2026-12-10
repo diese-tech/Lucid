@@ -15,7 +15,7 @@ This reference follows the registered commands and runtime guards. `/help` is pr
 | `/help` | Any guild member | Private quickstart, permissions, confirmation and recovery guidance. |
 | `/pickup create` | Pickup Staff; configured origin channel | Private wizard: format, role limit, optional eligibility roles, start time, optional note/premade name, preview, post. Confirm overlaps explicitly when offered. |
 | `/pickup manage` | Pickup Staff; any guild channel | Paginated private picker containing only active pickups the member can manage; reopens saved work and recovery. |
-| `/pickup cancel` | Pickup Staff; any guild channel | Private picker restricted to open/roster-ready pickups, then cancellation preview. Published pickups must be finished instead. |
+| `/pickup cancel` | Pickup Staff; any guild channel | Private picker of open, roster-ready and published pickups, then cancellation preview. Cancelling a published pickup collapses its roster post and pings the seated players once. |
 | `/pickup config [timezone:<IANA-zone>] [bind_emoji:true]` | Manage Server | Inspect/update guild timezone and bind five role emoji, optionally Fill. Channels and staff roles belong to Pickup Spaces. |
 | `/pickup space create name:<name>` | Manage Server | Create and configure an independently routed/staffed space. |
 | `/pickup space edit space:<space>` | Manage Server | Select by autocomplete; edit channels, staff roles, ping roles and default eligibility. Individual settings save immediately. Existing pickups retain snapshotted routing. |
@@ -28,11 +28,11 @@ Press **Manage** on the current staff card or run `/pickup manage`. Healthy publ
 
 - **Collecting signups:** filled/open seats, unseated signups, Seat Player, Refresh, Cancel. Seating permits an explicitly warned off-role assignment to an eligible signed-up member.
 - **Roster ready:** Shuffle, Swap Players (same role across Order/Chaos), Change Role (any two assignments), Replace, Publish, Cancel. Pickup vs Premade has one rostered team and no cross-team Swap Players.
-- **Published:** Swap any two assignments, Replace, Finish. Replacement offers current eligible unseated signups and a server-member selector for emergency substitutes.
+- **Published:** Swap any two assignments, Replace, Cancel, Finish. Once a seat is flagged replacement needed, Cancel reads **Cancel pickup**. Replacement offers current eligible unseated signups and a server-member selector for emergency substitutes.
 - **Staff fill (Seat Player and Replace, any stage above):** besides the signup list, staff can type any server member's name in the member selector, even someone who never signed up. The member must still be in the server, not a bot, not already rostered, and hold the pickup's eligibility role; the preview warns `⚠️ <@id> has not signed up — staff fill.` before Confirm. The fill is pinned like any manual assignment, survives signup changes, doesn't block Publish, and shows as **(staff fill)** on roster, review and control cards. Shuffle regenerates from signups and drops it; its preview lists the fills it will drop.
 - **Publication failed:** correct the retained draft or fix destination access, then Retry Publication.
 - **Publication pending/uncertain or message projection unresolved:** Repair Delivery and navigation; further changes cannot commit until delivery is reconciled.
-- **Finished/cancelled:** status and recorded links are read-only. Previously opened editors cannot reopen the lifecycle.
+- **Finished/cancelled:** status and recorded links are read-only. The public roster post collapses to a compact closed form with no buttons. Previously opened editors cannot reopen the lifecycle.
 
 Every staff roster change, Publish, Cancel and Finish shows an exact preview and requires **Confirm**. Selecting a player/assignment does not save a mutation. Shuffle saves the displayed assignments instead of generating another roster at confirmation.
 
@@ -64,7 +64,7 @@ React to the signup post for roles, including optional Fill.
 **Staff**
 `/pickup create` — Preview and post a pickup — Pickup Staff, origin channel
 `/pickup manage` — Reopen saved pickup work privately — Pickup Staff
-`/pickup cancel` — Preview cancellation of an unpublished pickup — Pickup Staff
+`/pickup cancel` — Preview cancellation of a pickup, including a posted one — Pickup Staff
 **Manage** — Open the full roster and current controls — Pickup Staff
 **Confirm** — Apply exactly the previewed change — Pickup Staff
 **Back / Close** — Discard the pending change — Pickup Staff

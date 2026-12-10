@@ -30,8 +30,8 @@ import { Action, encodeId, type DecodedId } from '../ids.js';
 import { requireAuthorizedForPickup, requireCanonicalEntryMessage } from '../permissions.js';
 import { PROJECTION_CONFLICT_MESSAGE, projectSurface } from '../projection.js';
 import { renderFinishedCard, renderFinishedSignupPost, rosterMessageLink, signupMessageLink } from '../render.js';
-import { textChannel } from './cancel.js';
-import { resolveUnresolvedProjections, resyncRosterMessage } from './review.js';
+import { textChannel, writeClosedRoster } from './cancel.js';
+import { resolveUnresolvedProjections } from './review.js';
 
 /**
  * A refusal staff should be shown verbatim.
@@ -266,15 +266,10 @@ export async function writeFinishedMessages(client: Client, pickup: Pickup): Pro
     });
   }
 
-  // The public roster keeps its content -- unlike a cancelled pickup, a
-  // finished one genuinely had a roster worth remembering -- but loses its
-  // interactive controls and gains the closing note. Shared with
-  // commitReplacement's own post-mutation edit and reconciliation, so there
-  // is exactly one place that knows how to redraw this surface (issue #35's
-  // delivery recovery) -- it reads `pickup.status` fresh itself, which is
-  // already 'finished' by the time this runs. rosterNavLinks itself drops
-  // Manage Pickup once finished -- see its own doc comment.
-  await resyncRosterMessage(client, current);
+  // The public roster collapses to the compact closed form with no buttons,
+  // so a busy roster channel isn't a wall of finished rosters. Same writer
+  // the cancel path uses (see writeClosedRoster).
+  await writeClosedRoster(client, current, 'finished');
 
   // The staff card switches to the finished record shape (issue #37) --
   // navigation only, every mutation control gone. "View Final Roster", not

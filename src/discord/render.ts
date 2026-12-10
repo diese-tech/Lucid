@@ -746,6 +746,20 @@ export function renderAvailabilityAlert(params: {
   const manageLink = staffCardLink(pickup);
   if (manageLink) links.push(`[Manage Pickup](${manageLink})`);
   if (links.length > 0) lines.push('', links.join(' · '));
+  // Nobody to replace them is the main reason staff cancel a posted roster.
+  lines.push('No replacement available? Use **Cancel pickup** in Manage Pickup.');
+  return lines.join('\n');
+}
+
+/** The one-time ping to the seated roster when a posted pickup is cancelled. */
+export function renderCancelledNotice(params: { pickup: Pickup; userIds: string[] }): string {
+  const { pickup, userIds } = params;
+  const lines = [
+    userIds.map((id) => `<@${id}>`).join(' '),
+    `**The ${discordShortTime(pickup.startAt)} pickup has been cancelled.**`,
+  ];
+  const link = rosterMessageLink(pickup);
+  if (link) lines.push('', `[View Roster](${link})`);
   return lines.join('\n');
 }
 
