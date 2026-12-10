@@ -494,6 +494,14 @@ describe('eligibility override', () => {
     ]);
   });
 
+  it('is still pruned once the overridden player withdraws their signup', () => {
+    new SignupRepository(db).add(openPickupId, 'norole', 'solo', 2);
+    slots.addFixedSlot(openPickupId, 'order', 'solo', 'norole', { overrideEligibility: true });
+    db.prepare('DELETE FROM signups WHERE pickup_id = ? AND user_id = ?').run(openPickupId, 'norole');
+    slots.pruneStaleFixedSlots(openPickupId, new Set());
+    expect(slots.forPickup(openPickupId)).toEqual([]);
+  });
+
   it('is cleared by setOccupant without the flag and moves with the player on swap', () => {
     new SignupRepository(db).add(openPickupId, 'norole', 'solo', 2);
     new SignupRepository(db).add(openPickupId, 'other', 'jungle', 2);

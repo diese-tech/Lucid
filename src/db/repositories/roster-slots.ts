@@ -212,10 +212,14 @@ export class RosterSlotRepository {
    * codex review finding on PR #39.
    */
   pruneStaleFixedSlots(pickupId: number, eligibleUserIds: ReadonlySet<string>): void {
+    const hasSignup = this.db.prepare('SELECT 1 FROM signups WHERE pickup_id = ? AND user_id = ? LIMIT 1');
     const stale = this.forPickup(pickupId).filter(
       // External fills never had a signup, so the signup pool can't vouch for
-      // them; their eligibility is re-checked at publish instead.
-      (slot) => slot.staffAssigned && !slot.externalFill && !slot.eligibilityOverride && !eligibleUserIds.has(slot.userId),
+      // them; their eligibility is re-checked at publish instead. An
+      // eligibility override skips only the role check: a signed-up player
+      // who withdraws still loses the seat.
+      (slot) => slot.staffAssigned && !slot.externalFill && !eligibleUserIds.has(slot.userId)
+        && !(slot.eligibilityOverride && hasSignup.get(pickupId, slot.userId)),
     );
     if (stale.length === 0) return;
     const placeholders = stale.map(() => '?').join(', ');
