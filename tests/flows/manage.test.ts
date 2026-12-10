@@ -15,6 +15,13 @@ import { PickupNotificationRepository } from '../../src/db/repositories/pickup-n
 import { PickupProjectionRepository } from '../../src/db/repositories/pickup-projections.js';
 import { seedSpace, spaceSnapshot } from '../helpers/fixtures.js';
 import { validateDiscordPayload } from '../helpers/discord-payload.js';
+import { commitRosterChange } from '../../src/discord/pickup-operations.js';
+
+// Spy, real behaviour by default: external-fill persistence lands with W1, so those tests stub one call.
+vi.mock('../../src/discord/pickup-operations.js', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../src/discord/pickup-operations.js')>();
+  return { ...actual, commitRosterChange: vi.fn(actual.commitRosterChange) };
+});
 
 let db: Database.Database;
 const guildId = 'guild';
@@ -478,5 +485,95 @@ describe('private pickup management', () => {
     expect(new PickupRepository().byId(p.id)).toEqual(before);
     expect(new RosterSlotRepository().forPickup(p.id)).toEqual(slots);
     expect(new PickupEventRepository().forPickup(p.id)).toEqual([]);
+  });
+
+  describe('staff external fill', () => {
+    function inState(state: 'open' | 'roster_ready' | 'published') {
+      const p = pickup();
+      if (state === 'open') { new PickupRepository().transitionStatus(p.id, 'roster_ready', 'open'); new RosterSlotRepository().replaceAll(p.id, []); }
+      if (state === 'published') new PickupRepository().transitionStatus(p.id, 'roster_ready', 'published');
+      return new PickupRepository().byId(p.id)!;
+    }
+    async function memberPicker(state: 'open' | 'roster_ready' | 'published') {
+      const p = inState(state);
+      const { output } = await open(p);
+      let candidates;
+      if (state === 'open') {
+        const seats = await click(controls(output).find(c => c.label === 'Seat Player').custom_id);
+        candidates = await click(controls(payload(seats)).find(c => c.type === 3).custom_id, ['pickup:solo']);
+      } else {
+        const slots = await click(controls(output).find(c => c.label === 'Replace').custom_id);
+        candidates = await click(controls(payload(slots)).find(c => c.type === 3).custom_id, [String(new RosterSlotRepository().forPickup(p.id)[0]!.id)]);
+      }
+      const picker = controls(payload(candidates)).find(c => c.type === 5);
+      return { p, output: payload(candidates), picker };
+    }
+    beforeEach(() => { vi.mocked(commitRosterChange).mockClear(); });
+    async function pick(customId: string, userId: string) {
+      const select = mockComponentInteraction({ guildId, guild, member: staff, userId: actorId, client, message: privateMessage, customId, values: [userId], kind: 'user-select' });
+      await handleManageComponent(select, decodeId(customId)!);
+      return payload(select);
+    }
+    it.each(['open', 'roster_ready', 'published'] as const)('offers the any-member picker while %s', async state => {
+      const { output, picker } = await memberPicker(state);
+      expect(picker?.placeholder).toBe("Or type any server member's name");
+      validateDiscordPayload(output);
+    });
+    it('still offers the picker and says so when no signups are eligible', async () => {
+      const p = pickup(); new PickupRepository().transitionStatus(p.id, 'roster_ready', 'open'); new RosterSlotRepository().replaceAll(p.id, []);
+      db.prepare('DELETE FROM signups WHERE pickup_id = ?').run(p.id);
+      const { output } = await open(new PickupRepository().byId(p.id)!);
+      const seats = await click(controls(output).find(c => c.label === 'Seat Player').custom_id);
+      const candidates = payload(await click(controls(payload(seats)).find(c => c.type === 3).custom_id, ['pickup:solo']));
+      expect(candidates.content).toContain('No eligible unseated signups');
+      expect(controls(candidates).some(c => c.type === 3)).toBe(false);
+      expect(controls(candidates).some(c => c.type === 5)).toBe(true);
+    });
+    it.each(['open', 'roster_ready'] as const)('previews an external fill while %s and confirms it with external: true', async state => {
+      const { p, picker } = await memberPicker(state);
+      const previewed = await pick(picker.custom_id, 'outsider');
+      expect(previewed.content).toContain('⚠️ <@outsider> has not signed up — staff fill.');
+      vi.mocked(commitRosterChange).mockImplementationOnce(() => undefined as never);
+      await click(controls(previewed).find(c => c.label === 'Confirm').custom_id);
+      expect(commitRosterChange).toHaveBeenCalledWith(expect.objectContaining({ pickupId: p.id,
+        change: expect.objectContaining({ kind: state === 'open' ? 'seat' : 'replace', userId: 'outsider', external: true }) }));
+    });
+    it('keeps a signed-up member on the normal path', async () => {
+      const { p, picker } = await memberPicker('roster_ready');
+      new SignupRepository().add(p.id, 'bench', 'solo', 2);
+      const previewed = await pick(picker.custom_id, 'bench');
+      expect(previewed.content).not.toContain('staff fill');
+      await click(controls(previewed).find(c => c.label === 'Confirm').custom_id);
+      expect(commitRosterChange).toHaveBeenLastCalledWith(expect.objectContaining({ change: expect.objectContaining({ userId: 'bench', external: false }) }));
+    });
+    it.each(['bot', 'ineligible', 'rostered', 'stale'] as const)('refuses a %s member pick without a preview', async reason => {
+      const { p, picker } = await memberPicker('roster_ready');
+      const original = vi.mocked(guild.members.fetch).getMockImplementation()!;
+      if (reason === 'bot') vi.mocked(guild.members.fetch).mockImplementation(async (arg: any) => arg?.user === 'outsider' ? mockMember({ id: 'outsider', bot: true }) : original(arg));
+      if (reason === 'ineligible') db.prepare('UPDATE pickups SET eligibility_role_ids = ? WHERE id = ?').run(JSON.stringify(['vetted']), p.id);
+      if (reason === 'stale') new PickupRepository().bumpVersion(p.id, p.version);
+      const userId = reason === 'rostered' ? new RosterSlotRepository().forPickup(p.id)[1]!.userId : 'outsider';
+      const refused = await pick(picker.custom_id, userId);
+      expect(refused.content).toMatch({ bot: /bot account/, ineligible: /eligibility roles/, rostered: /already on this roster/, stale: /selection changed/ }[reason]);
+      expect(controls(refused).some(c => c.label === 'Confirm')).toBe(false);
+      expect(commitRosterChange).not.toHaveBeenCalled();
+    });
+    it.each([['mid', false], ['solo', true], ['fill', true]] as const)('draft replace with a %s signup previews: %s', async (role, previews) => {
+      const { p, picker } = await memberPicker('roster_ready');
+      const target = new RosterSlotRepository().forPickup(p.id)[0]!;
+      new SignupRepository().add(p.id, 'bench', role, 2);
+      const output = await pick(picker.custom_id, 'bench');
+      expect(target.role).toBe('solo');
+      expect(controls(output).some(c => c.label === 'Confirm')).toBe(previews);
+      if (!previews) expect(output.content).toContain('signed up for other roles');
+    });
+    it('lists the staff fills a shuffle will drop', async () => {
+      const p = pickup('pickup_vs_pickup');
+      const slot = new RosterSlotRepository().forPickup(p.id)[0]!;
+      db.prepare("UPDATE roster_slots SET user_id = 'outsider', staff_assigned = 1, external_fill = 1 WHERE id = ?").run(slot.id);
+      const { output } = await open(p);
+      const proposed = payload(await click(controls(output).find(c => c.label === 'Shuffle').custom_id));
+      expect(proposed.content).toContain('⚠️ Drops staff fills: <@outsider>');
+    });
   });
 });

@@ -128,6 +128,11 @@ async function seatPicker(interaction: Interaction, session: Session, pickup: Pi
     .setPlaceholder('Choose the open seat').addOptions(locations.map(s => ({ label: `${TEAM_LABELS[s.team]} · ${ROLE_LABELS[s.role]}`, value: `${s.team}:${s.role}` })));
   await say(interaction, 'Choose an open seat.', [new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(select), navigation(session)]);
 }
+/** Staff may type any eligible member for Seat Player (open) and Replace (roster_ready/published). */
+function memberPickerAllowed(session: Session, pickup: Pickup): boolean {
+  return session.candidateKind === 'seat' ? pickup.status === 'open'
+    : session.candidateKind === 'replace' && (pickup.status === 'roster_ready' || pickup.status === 'published');
+}
 async function candidatePicker(interaction: Interaction, session: Session, pickup: Pickup): Promise<void> {
   const pool = await eligibleSignupRecordsChecked(interaction.client, pickup.guildId,
     new SignupRepository().recordsForPickup(pickup.id), pickup.eligibilityRoleIds);
@@ -149,16 +154,17 @@ async function candidatePicker(interaction: Interaction, session: Session, picku
         description: pool.records.filter(s => s.userId === u).map(s => s.role).join(', ').slice(0,100),
       }))),
   ));
-  if (pickup.status === 'published' && session.candidateKind === 'replace') rows.push(
+  if (memberPickerAllowed(session, pickup)) rows.push(
     new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(new UserSelectMenuBuilder()
-      .setCustomId(id(Action.ManageSelect, session, 'member')).setPlaceholder('Or choose a current server member')),
+      .setCustomId(id(Action.ManageSelect, session, 'member')).setPlaceholder("Or type any server member's name")),
   );
   if (pages > 1) rows.push(new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(
     new ButtonBuilder().setCustomId(id(Action.ManagePage, session, session.page - 1)).setLabel('Previous').setStyle(ButtonStyle.Secondary).setDisabled(session.page === 0),
     new ButtonBuilder().setCustomId(id(Action.ManagePage, session, session.page + 1)).setLabel('Next').setStyle(ButtonStyle.Secondary).setDisabled(session.page === pages - 1),
   ));
   rows.push(navigation(session));
-  await say(interaction, `Eligible unseated signups: ${users.length} · page ${session.page + 1}/${pages}`, rows);
+  await say(interaction, users.length ? `Eligible unseated signups: ${users.length} · page ${session.page + 1}/${pages}`
+    : 'No eligible unseated signups.' + (memberPickerAllowed(session, pickup) ? " Type any server member's name below; eligibility is still checked." : ''), rows);
 }
 async function home(interaction: Interaction, session: Session, pickup: Pickup): Promise<void> {
   session.pickupId = pickup.id; session.version = pickup.version;
@@ -241,8 +247,11 @@ async function prepareShuffle(interaction: Interaction, session: Session, pickup
   if (!result.result.feasible || !result.isDifferent) {
     await say(interaction, 'No alternative roster is currently available. No changes were made.', [navigation(session)]); return;
   }
+  const kept = new Set(result.result.slots.map(s => s.userId));
+  const dropped = new RosterSlotRepository().forPickup(pickup.id).filter(s => s.externalFill && !kept.has(s.userId));
   await preview(interaction, session, pickup, { kind: 'shuffle', slots: result.result.slots },
-    'Replace the draft, including manual assignments, with:\n' + result.result.slots.map(s => `${TEAM_LABELS[s.team]} · ${ROLE_LABELS[s.role]} — <@${s.userId}>`).join('\n'));
+    'Replace the draft, including manual assignments, with:\n' + result.result.slots.map(s => `${TEAM_LABELS[s.team]} · ${ROLE_LABELS[s.role]} — <@${s.userId}>`).join('\n')
+    + (dropped.length ? `\n⚠️ Drops staff fills: ${dropped.map(s => `<@${s.userId}>`).join(', ')}` : ''));
 }
 async function confirm(interaction: MessageComponentInteraction, session: Session, pickup: Pickup, decoded: DecodedId): Promise<void> {
   const proposal = session.proposal;
@@ -447,8 +456,8 @@ export async function handleManageComponent(interaction: MessageComponentInterac
     await slotPicker(interaction, session, pickup); return;
   }
   if (decoded.action === Action.ManageSelect && (interaction.isStringSelectMenu() || interaction.isUserSelectMenu?.())) {
-    const external = decoded.args[1] === 'member' && session.mode === 'candidate' && session.candidateKind === 'replace' && pickup.status === 'published';
-    if ((!external && decoded.args[1] !== session.mode) || session.version !== pickup.version) {
+    const memberPick = decoded.args[1] === 'member' && session.mode === 'candidate' && memberPickerAllowed(session, pickup);
+    if ((!memberPick && decoded.args[1] !== session.mode) || session.version !== pickup.version) {
       await say(interaction, 'This selection changed. Refresh and try again.', [navigation(session)]); return;
     }
     if (session.mode === 'swap_role') {
@@ -469,13 +478,21 @@ export async function handleManageComponent(interaction: MessageComponentInterac
       const source = session.candidateKind === 'replace' ? new RosterSlotRepository().byId(session.sourceSlotId!) : null;
       const location = source ?? session.location;
       if (!userId || !location) { await say(interaction, 'That candidate selection expired.', [navigation(session)]); return; }
+      if (new RosterSlotRepository().userIds(pickup.id).includes(userId)) {
+        await say(interaction, `<@${userId}> is already on this roster.`, [navigation(session)]); return;
+      }
       const check = await verifyCurrentCandidate(interaction.guild, userId, pickup.eligibilityRoleIds);
       if (!check.ok) { await say(interaction, candidateRefusalMessage(check.reason, userId), [navigation(session)]); return; }
-      const hasSignups = new SignupRepository().forPickup(pickup.id).some(s => s.userId === userId);
-      const offRole = hasSignups && !new SignupRepository().hasSignedUpFor(pickup.id, userId, location.role);
-      const change: RosterChangeRequest['change'] = source ? { kind: 'replace', slotId: source.id, userId } : { kind: 'seat', team: location.team, role: location.role, userId };
+      const external = !new SignupRepository().hasAnySignup(pickup.id, userId);
+      const offRole = !external && !new SignupRepository().hasSignedUpFor(pickup.id, userId, location.role);
+      // Draft replace only accepts a signup for the slot's role or Fill (commitRosterChange refuses the rest).
+      if (offRole && source && pickup.status !== 'published') {
+        await say(interaction, `<@${userId}> signed up for other roles, not ${ROLE_LABELS[location.role]} or Fill. Use Swap or Change Role instead.`, [navigation(session)]); return;
+      }
+      const change: RosterChangeRequest['change'] = source ? { kind: 'replace', slotId: source.id, userId, external } : { kind: 'seat', team: location.team, role: location.role, userId, external };
       await preview(interaction, session, pickup, change,
-        `${source ? `Replace <@${source.userId}> with` : 'Seat'} <@${userId}> at ${TEAM_LABELS[location.team]} · ${ROLE_LABELS[location.role]}.${offRole ? '\n⚠️ This is an off-role staff override.' : ''}`); return;
+        `${source ? `Replace <@${source.userId}> with` : 'Seat'} <@${userId}> at ${TEAM_LABELS[location.team]} · ${ROLE_LABELS[location.role]}.`
+        + (external ? `\n⚠️ <@${userId}> has not signed up — staff fill.` : offRole ? '\n⚠️ This is an off-role staff override.' : '')); return;
     }
     const slot = new RosterSlotRepository().byId(Number(interaction.values[0]));
     if (!slot || slot.pickupId !== pickup.id) { await say(interaction, 'That slot is not part of this pickup.', [navigation(session)]); return; }
