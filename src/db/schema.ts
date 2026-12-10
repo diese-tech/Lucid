@@ -589,6 +589,43 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE roster_slots ADD COLUMN eligibility_override INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    name: '019_cancelled_notice_notification_kind',
+    sql: `
+      -- Adds 'cancelled_notice' to pickup_notifications.kind: the one-time
+      -- message pinging a published roster's players when staff cancel it
+      -- (docs/cancel-published-plan.md). Same create-copy-drop-rename dance
+      -- as migration 015, since SQLite cannot ALTER a CHECK constraint.
+      CREATE TABLE pickup_notifications_new (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        pickup_id      INTEGER NOT NULL REFERENCES pickups (id) ON DELETE CASCADE,
+        kind           TEXT NOT NULL CHECK (kind IN ('roster_reminder', 'availability_alert', 'replacement_notice', 'roster_ready', 'cancelled_notice')),
+        dedupe_key     TEXT NOT NULL UNIQUE,
+        channel_id     TEXT NOT NULL,
+        due_at         INTEGER NOT NULL,
+        payload_snapshot TEXT,
+        status         TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'attempted', 'sent', 'skipped', 'uncertain', 'cleaned')),
+        attempted_at   INTEGER,
+        sent_at        INTEGER,
+        message_id     TEXT,
+        skipped_reason TEXT,
+        error_context  TEXT,
+        created_at     INTEGER NOT NULL
+      );
+
+      INSERT INTO pickup_notifications_new
+        SELECT id, pickup_id, kind, dedupe_key, channel_id, due_at, payload_snapshot, status,
+               attempted_at, sent_at, message_id, skipped_reason, error_context, created_at
+        FROM pickup_notifications;
+
+      DROP TABLE pickup_notifications;
+      ALTER TABLE pickup_notifications_new RENAME TO pickup_notifications;
+
+      CREATE INDEX IF NOT EXISTS idx_pickup_notifications_status_due ON pickup_notifications (status, due_at, id);
+      CREATE INDEX IF NOT EXISTS idx_pickup_notifications_pickup ON pickup_notifications (pickup_id, id);
+      CREATE INDEX IF NOT EXISTS idx_pickup_notifications_status_sent_at ON pickup_notifications (status, sent_at, id);
+    `,
+  },
 ];
 
 export function migrate(db: Database.Database): void {

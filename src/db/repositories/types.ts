@@ -208,7 +208,7 @@ export interface PickupProjectionUpdate {
 }
 
 /** Which player-facing notification a durable PickupNotification row schedules -- see its own doc comment. */
-export type PickupNotificationKind = 'roster_reminder' | 'availability_alert' | 'replacement_notice' | 'roster_ready';
+export type PickupNotificationKind = 'roster_reminder' | 'availability_alert' | 'replacement_notice' | 'roster_ready' | 'cancelled_notice';
 
 /**
  * 'pending' -- not yet due, or due but not yet claimed.

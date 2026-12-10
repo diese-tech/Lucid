@@ -83,6 +83,9 @@ function resolveNotification(notification: PickupNotification, now: number): Not
       return resolveReplacementNotice(notification);
     case 'roster_ready':
       return resolveRosterReady(notification);
+    case 'cancelled_notice':
+      // Placeholder until C2 (docs/cancel-published-plan.md) adds delivery.
+      return { status: 'skip', reason: 'cancelled_notice_not_implemented' };
   }
 }
 

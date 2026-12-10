@@ -91,17 +91,14 @@ describe('handleCancelCommand', () => {
     );
   });
 
-  it('does not offer an already-published pickup as something to cancel', async () => {
+  it('offers a published pickup for cancellation (docs/cancel-published-plan.md)', async () => {
     createPickup({ status: 'published' });
     const interaction = mockChatInputInteraction({ guildId, member: authorizedMember });
     await handleCancelCommand(interaction);
 
-    // This is the exact behavior PR #23 corrected the docs to describe: a
-    // published pickup never reaches the picker or the confirmation, full
-    // stop -- the reply is indistinguishable from "nothing is open at all".
-    expect(interaction.reply).toHaveBeenCalledWith(
-      expect.objectContaining({ content: 'There are no open pickups to cancel.' }),
-    );
+    const [payload] = interaction.reply.mock.calls[0]! as [{ content: string; components: unknown[] }];
+    expect(payload.content).toContain('Cancel **Pickup vs Pickup');
+    expect(payload.components).toHaveLength(1);
   });
 
   it('skips the picker and goes straight to confirmation with exactly one open pickup', async () => {

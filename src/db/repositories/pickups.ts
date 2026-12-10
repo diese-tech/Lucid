@@ -152,7 +152,7 @@ export class PickupRepository {
     const rows = this.db
       .prepare(
         `SELECT * FROM pickups
-         WHERE guild_id = ? AND status IN ('open', 'roster_ready')
+         WHERE guild_id = ? AND status IN ('open', 'roster_ready', 'published')
          ORDER BY start_at ASC`,
       )
       .all(guildId) as PickupRow[];

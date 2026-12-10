@@ -830,3 +830,30 @@ describe('017_roster_slot_external_fill', () => {
     }
   });
 });
+
+describe('019_cancelled_notice_notification_kind', () => {
+  it('preserves existing notification rows and accepts the cancelled_notice kind', () => {
+    const db = new Database(':memory:');
+    try {
+      db.pragma('foreign_keys = ON');
+      const index = MIGRATIONS.findIndex((m) => m.name === '019_cancelled_notice_notification_kind');
+      for (const migration of MIGRATIONS.slice(0, index)) db.exec(migration.sql);
+      const pickup = db.prepare(`INSERT INTO pickups (
+        guild_id, created_by, format, start_at, role_limit, status, created_at, updated_at
+      ) VALUES ('g1', 'staff', 'pickup_vs_pickup', 2000000000, 2, 'published', 1, 1) RETURNING id`).get() as { id: number };
+      db.prepare(`INSERT INTO pickup_notifications (pickup_id, kind, dedupe_key, channel_id, due_at, status, sent_at, message_id, created_at)
+        VALUES (?, 'replacement_notice', 'k1', 'chan-1', 1000, 'cleaned', 2000, 'msg-1', 1)`).run(pickup.id);
+      const before = db.prepare('SELECT * FROM pickup_notifications').all();
+
+      db.exec(MIGRATIONS[index]!.sql);
+
+      expect(db.prepare('SELECT * FROM pickup_notifications').all()).toEqual(before);
+      expect(() => db.prepare(`INSERT INTO pickup_notifications (pickup_id, kind, dedupe_key, channel_id, due_at, created_at)
+        VALUES (?, 'cancelled_notice', 'k2', 'chan-1', 1000, 1)`).run(pickup.id)).not.toThrow();
+      expect(() => db.prepare(`INSERT INTO pickup_notifications (pickup_id, kind, dedupe_key, channel_id, due_at, created_at)
+        VALUES (?, 'bogus', 'k3', 'chan-1', 1000, 1)`).run(pickup.id)).toThrow(/CHECK constraint failed/);
+    } finally {
+      db.close();
+    }
+  });
+});

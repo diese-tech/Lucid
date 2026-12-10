@@ -148,6 +148,68 @@ describe('pickup operation transaction', () => {
     expect(() => commitRosterChange(request)).toThrow('changed');
     expect(new PickupEventRepository().forPickup(pickup.id)).toHaveLength(1);
   });
+  function published() {
+    const pickup = ready();
+    new PickupRepository().transitionStatus(pickup.id, 'roster_ready', 'published');
+    db.prepare(`UPDATE pickups SET roster_message_id = 'roster-msg' WHERE id = ?`).run(pickup.id);
+    return new PickupRepository().byId(pickup.id)!;
+  }
+  const cancel = (pickupId: number, expectedVersion: number) =>
+    commitLifecycleChange({ actorId: 'actor', guildId: 'guild', pickupId, expectedVersion, kind: 'cancel' });
+  it('cancels a published pickup with fromStatus, one notice and a roster projection', () => {
+    const pickup = published();
+    cancel(pickup.id, pickup.version);
+    expect(new PickupRepository().byId(pickup.id)).toMatchObject({ status: 'cancelled', version: pickup.version + 1 });
+    expect(new PickupEventRepository().forPickup(pickup.id)).toMatchObject([{ eventType: 'pickup_cancelled', payload: { fromStatus: 'published' } }]);
+    expect(new PickupNotificationRepository().forPickup(pickup.id)).toMatchObject([{
+      kind: 'cancelled_notice', dedupeKey: `cancelled_notice:${pickup.id}`, channelId: pickup.rosterChannelId,
+    }]);
+    expect(new PickupProjectionRepository().blockingForPickup(pickup.id, pickup.version + 1)).not.toEqual([]);
+    expect(new PickupRepository().cancellable('guild').map(p => p.id)).not.toContain(pickup.id);
+  });
+  it('lists a published pickup as cancellable', () => {
+    const pickup = published();
+    expect(new PickupRepository().cancellable('guild').map(p => p.id)).toEqual([pickup.id]);
+  });
+  it('records fromStatus and queues no notice when cancelling before publish', () => {
+    const pickup = ready();
+    cancel(pickup.id, pickup.version);
+    expect(new PickupEventRepository().forPickup(pickup.id)).toMatchObject([{ payload: { fromStatus: 'roster_ready' } }]);
+    expect(new PickupNotificationRepository().forPickup(pickup.id)).toEqual([]);
+  });
+  it.each(['publishing', 'repairing', 'uncertain'])('refuses to cancel a published pickup while publication is %s', (state) => {
+    const pickup = published();
+    db.prepare('UPDATE pickups SET publication_status = ? WHERE id = ?').run(state, pickup.id);
+    expect(() => cancel(pickup.id, pickup.version)).toThrow('no longer available');
+    expect(new PickupRepository().byId(pickup.id)).toMatchObject({ status: 'published', version: pickup.version });
+    expect(new PickupEventRepository().forPickup(pickup.id)).toEqual([]);
+    expect(new PickupNotificationRepository().forPickup(pickup.id)).toEqual([]);
+  });
+  it('refuses to cancel a finished pickup', () => {
+    const pickup = published();
+    commitLifecycleChange({ actorId: 'actor', guildId: 'guild', pickupId: pickup.id, expectedVersion: pickup.version, kind: 'finish' });
+    const finished = new PickupRepository().byId(pickup.id)!;
+    for (const projection of new PickupProjectionRepository().blockingForPickup(pickup.id, finished.version)) {
+      new PickupProjectionRepository().markApplied(projection.id);
+    }
+    expect(() => cancel(pickup.id, finished.version)).toThrow('no longer available');
+    expect(new PickupRepository().byId(pickup.id)?.status).toBe('finished');
+    expect(new PickupNotificationRepository().forPickup(pickup.id)).toEqual([]);
+  });
+  it('refuses a stale cancel of a published pickup', () => {
+    const pickup = published();
+    new PickupRepository().bumpVersion(pickup.id, pickup.version);
+    expect(() => cancel(pickup.id, pickup.version)).toThrow('changed');
+    expect(new PickupRepository().byId(pickup.id)?.status).toBe('published');
+    expect(new PickupNotificationRepository().forPickup(pickup.id)).toEqual([]);
+  });
+  it('does not queue a second notice when cancelled twice', () => {
+    const pickup = published();
+    cancel(pickup.id, pickup.version);
+    expect(() => cancel(pickup.id, pickup.version + 1)).toThrow();
+    expect(new PickupNotificationRepository().forPickup(pickup.id)).toHaveLength(1);
+    expect(new PickupEventRepository().forPickup(pickup.id)).toHaveLength(1);
+  });
   it('rolls back replacement, version, and event if its durable notice cannot be scheduled', () => {
     const pickup = ready();
     new PickupRepository().transitionStatus(pickup.id, 'roster_ready', 'published');

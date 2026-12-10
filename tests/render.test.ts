@@ -21,6 +21,7 @@ import {
   renderFinishedCard,
   renderFinishedSignupPost,
   renderPublicRoster,
+  renderClosedRoster,
   renderReviewCard,
   rosterNavLinks,
 } from '../src/discord/render.js';
@@ -398,5 +399,24 @@ describe('staff fill marker', () => {
     const embed = renderControlCard(basePickup(), working, [], { externalFillUserIds: new Set(['outsider']) });
     expect(embed.description).toContain('<@outsider> (staff fill)');
     expect(embed.description).not.toContain('<@signed-up> (staff fill)');
+  });
+});
+
+describe('renderClosedRoster', () => {
+  it('renders one line per team for Order vs Chaos, with an empty seat as a dash', () => {
+    const pickup = basePickup({ id: 3, format: 'pickup_vs_pickup' });
+    const slots = [baseSlot({ team: 'order', role: 'solo', userId: 'a' }), baseSlot({ team: 'chaos', role: 'carry', userId: 'b' })];
+    const out = renderClosedRoster(pickup, slots, 'finished').split('\n');
+    expect(out[0]).toMatch(/^✓ Pickup finished · #3 · <t:\d+:t> · Order vs Chaos$/);
+    expect(out[1]).toBe('Order: Solo <@a> · Jungle — · Mid — · Support — · Carry —');
+    expect(out[2]).toBe('Chaos: Solo — · Jungle — · Mid — · Support — · Carry <@b>');
+    expect(out).toHaveLength(3);
+  });
+  it('renders the premade matchup and falls back to Premade', () => {
+    const slots = [baseSlot({ team: 'pickup', role: 'mid', userId: 'm' })];
+    const named = renderClosedRoster(basePickup({ format: 'pickup_vs_premade', premadeName: 'Ark request' }), slots, 'cancelled').split('\n');
+    expect(named[0]).toMatch(/^✕ Pickup cancelled · #\d+ · <t:\d+:t> · Pickup vs Ark request$/);
+    expect(named[1]).toBe('Pickup: Solo — · Jungle — · Mid <@m> · Support — · Carry —');
+    expect(renderClosedRoster(basePickup({ format: 'pickup_vs_premade' }), slots, 'finished')).toContain('Pickup vs Premade');
   });
 });
