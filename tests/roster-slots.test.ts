@@ -427,3 +427,51 @@ describe('pruneStaleFixedSlots', () => {
     expect(slots.forPickup(openPickupId)[0]?.userId).toBe('p2');
   });
 });
+
+describe('external fill', () => {
+  let openPickupId: number;
+  beforeEach(() => {
+    openPickupId = pickups.create({
+      guildId: 'g1', createdBy: 'staff', format: 'pickup_vs_pickup',
+      startAt: Math.floor(Date.now() / 1000) + 3600, roleLimit: 2,
+    }).id;
+  });
+
+  it('seats a member with no signup only when external, marked staff-assigned', () => {
+    expect(slots.addFixedSlot(openPickupId, 'order', 'solo', 'ext')).toEqual({ status: 'user_withdrawn' });
+    expect(slots.addFixedSlot(openPickupId, 'order', 'solo', 'ext', { external: true })).toEqual({ status: 'added' });
+    expect(slots.forPickup(openPickupId)).toEqual([
+      expect.objectContaining({ userId: 'ext', staffAssigned: true, externalFill: true }),
+    ]);
+  });
+
+  it('keeps the location and duplicate-user checks', () => {
+    slots.addFixedSlot(openPickupId, 'order', 'solo', 'ext', { external: true });
+    expect(slots.addFixedSlot(openPickupId, 'order', 'jungle', 'ext', { external: true })).toEqual({ status: 'user_already_rostered' });
+    expect(slots.addFixedSlot(openPickupId, 'order', 'solo', 'other', { external: true })).toEqual({ status: 'location_taken' });
+  });
+
+  it('survives pruneStaleFixedSlots, which still prunes a stale signup seat', () => {
+    new SignupRepository(db).add(openPickupId, 'gone', 'jungle', 2);
+    slots.addFixedSlot(openPickupId, 'order', 'jungle', 'gone');
+    slots.addFixedSlot(openPickupId, 'order', 'solo', 'ext', { external: true });
+    slots.pruneStaleFixedSlots(openPickupId, new Set());
+    expect(slots.forPickup(openPickupId).map((s) => s.userId)).toEqual(['ext']);
+  });
+
+  it('is cleared when setOccupant seats a signup in its place', () => {
+    slots.addFixedSlot(openPickupId, 'order', 'solo', 'ext', { external: true });
+    const slot = slots.forPickup(openPickupId)[0]!;
+    slots.setOccupant(slot.id, 'signup-player');
+    expect(slots.byId(slot.id)).toMatchObject({ userId: 'signup-player', staffAssigned: false, externalFill: false });
+  });
+
+  it('moves with the player on swapOccupants', () => {
+    const a = slotFor('order', 'solo');
+    const b = slotFor('chaos', 'solo');
+    slots.setOccupant(a.id, 'ext', true, true);
+    slots.swapOccupants(a.id, b.id);
+    expect(slots.byId(b.id)).toMatchObject({ userId: 'ext', externalFill: true, staffAssigned: true });
+    expect(slots.byId(a.id)).toMatchObject({ userId: 'u6', externalFill: false });
+  });
+});

@@ -186,6 +186,9 @@ export function withdrawnUserIds(pickupId: number): Set<string> {
 
   const withdrawn = new Set<string>();
   for (const slot of slots) {
+    // An external fill never signed up, so it can't have withdrawn. It still
+    // goes through ineligibleRosterUserIds at publish.
+    if (slot.externalFill) continue;
     const stillInPickup = slot.staffAssigned
       ? signups.hasAnySignup(pickupId, slot.userId)
       : signups.hasSignedUpFor(pickupId, slot.userId, slot.role);
@@ -244,6 +247,7 @@ async function eligibilityContext(
   }
 }
 
+/** Checks every occupant, external fills included (they skip only the signup checks). */
 async function ineligibleRosterUserIds(client: Client, pickup: Pickup): Promise<Set<string>> {
   if (pickup.eligibilityRoleIds.length === 0) return new Set();
   const slots = new RosterSlotRepository().forPickup(pickup.id);

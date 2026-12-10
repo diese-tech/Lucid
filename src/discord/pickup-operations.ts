@@ -55,10 +55,10 @@ export function commitRosterChange(request: RosterChangeRequest): void {
       const change = request.change;
       if (!teamsForFormat(pickup.format).includes(change.team) || !ROLES.includes(change.role)) throw new OperationRefused('That seat is not part of this pickup.');
       if (!pickups.bumpVersion(pickup.id, request.expectedVersion)) throw new OperationRefused(staleMessage);
-      const seated = slots.addFixedSlot(pickup.id, change.team, change.role, change.userId);
+      const seated = slots.addFixedSlot(pickup.id, change.team, change.role, change.userId, { external: change.external });
       if (seated.status !== 'added') throw new OperationRefused('That seat or signup changed. Reopen management and try again.');
       new PickupEventRepository().record(pickup.id, request.actorId, 'player_seated', {
-        team: change.team, role: change.role, userId: change.userId,
+        team: change.team, role: change.role, userId: change.userId, ...(change.external ? { external: true } : {}),
       });
       projectChangedRoster(pickup);
       return;
@@ -84,16 +84,16 @@ export function commitRosterChange(request: RosterChangeRequest): void {
       const source = slots.byId(change.slotId);
       if (!source || source.pickupId !== pickup.id) throw new OperationRefused('That roster slot no longer exists.');
       if (slots.isUserRostered(pickup.id, change.userId)) throw new OperationRefused('That player is already on this roster.');
-      if (pickup.status !== 'published' && !new SignupRepository().hasSignedUpFor(pickup.id, change.userId, source.role)) {
+      if (pickup.status !== 'published' && !change.external && !new SignupRepository().hasSignedUpFor(pickup.id, change.userId, source.role)) {
         throw new OperationRefused('That player is no longer signed up for this role or Fill.');
       }
       const claimed = pickup.status === 'published'
         ? pickups.claimVersionIfPublished(pickup.id, request.expectedVersion)
         : pickups.claimVersionIfEditable(pickup.id, request.expectedVersion);
       if (!claimed) throw new OperationRefused(staleMessage);
-      slots.setOccupant(source.id, change.userId, pickup.status === 'published');
+      slots.setOccupant(source.id, change.userId, pickup.status === 'published' || change.external === true, change.external === true);
       new PickupEventRepository().record(pickup.id, request.actorId, 'player_replaced', {
-        slotId: source.id, previousUserId: source.userId, newUserId: change.userId,
+        slotId: source.id, previousUserId: source.userId, newUserId: change.userId, ...(change.external ? { external: true } : {}),
       });
       if (pickup.status === 'published' && pickup.rosterChannelId) new PickupNotificationRepository().schedule({
         pickupId: pickup.id, kind: 'replacement_notice',

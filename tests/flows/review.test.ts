@@ -2212,6 +2212,48 @@ describe('handleReviewComponent', () => {
       expect(new PickupRepository(db).byId(pickup.id)?.status).toBe('roster_ready');
     });
 
+    describe('with an external fill (staff seated a member who never signed up)', () => {
+      const eligibilityRoleId = 'eligible-role';
+      function setup(externalHasRole: boolean) {
+        const pickup = createRosterReadyPickup();
+        db.prepare('UPDATE pickups SET eligibility_role_ids = ? WHERE id = ?').run(JSON.stringify([eligibilityRoleId]), pickup.id);
+        const slots = new RosterSlotRepository(db);
+        const slot = slots.forPickup(pickup.id)[0]!;
+        slots.setOccupant(slot.id, 'external', true, true);
+        const userIds = slots.forPickup(pickup.id).map((s) => s.userId);
+        const guild = mockGuild({
+          id: guildId,
+          members: userIds.map((id) => mockMember({ id, roleIds: id === 'external' && !externalHasRole ? [] : [eligibilityRoleId] })),
+        });
+        const reviewMessage = mockMessage();
+        const reviewChannel = mockTextChannel({ messages: { [reviewMessage.id]: reviewMessage } });
+        const rosterChannel = mockTextChannel();
+        new PickupRepository(db).setMessageIds(pickup.id, { reviewMessageId: reviewMessage.id });
+        const client = mockClient({
+          channels: { [reviewChannelId]: reviewChannel, [rosterChannelId]: rosterChannel },
+          guilds: { [guildId]: guild },
+        });
+        return { pickup: new PickupRepository(db).byId(pickup.id)!, client };
+      }
+
+      it('does not count as withdrawn, so it does not block Publish', async () => {
+        const { pickup, client } = setup(true);
+        const interaction = mockComponentInteraction({ guildId, member: staff, userId: staff.id, client });
+        await handleReviewComponent(interaction, { action: 'pubc', pickupId: pickup.id, args: [String(pickup.version)] });
+        expect(new PickupRepository(db).byId(pickup.id)?.status).toBe('published');
+      });
+
+      it('still blocks Publish once it no longer holds the eligibility role', async () => {
+        const { pickup, client } = setup(false);
+        const interaction = mockComponentInteraction({ guildId, member: staff, userId: staff.id, client });
+        await handleReviewComponent(interaction, { action: 'pubc', pickupId: pickup.id, args: [String(pickup.version)] });
+        expect(interaction.reply).toHaveBeenCalledWith(
+          expect.objectContaining({ content: expect.stringContaining('no longer hold an eligibility role') }),
+        );
+        expect(new PickupRepository(db).byId(pickup.id)?.status).toBe('roster_ready');
+      });
+    });
+
     it('publishes: posts the public roster, stores its message ID, and disables the staff card', async () => {
       const pickup = createRosterReadyPickup();
       const { client, reviewMessage, rosterChannel } = clientFor();

@@ -74,6 +74,29 @@ describe('pickup operation transaction', () => {
     expect(new PickupRepository().byId(pickup.id)?.version).toBe(pickup.version + 1);
     expect(() => commitRosterChange(request)).toThrow('changed');
   });
+  it('seats an external fill with no signup and records it in the event', () => {
+    const space = seedSpace(db, { guildId: 'guild' });
+    const pickup = new PickupRepository().create({ guildId: 'guild', createdBy: 'actor', format: 'pickup_vs_premade', startAt: 1000, roleLimit: 2, ...spaceSnapshot(space) });
+    const change = { kind: 'seat' as const, team: 'pickup' as const, role: 'solo' as const, userId: 'outsider' };
+    expect(() => commitRosterChange({ actorId: 'actor', guildId: 'guild', pickupId: pickup.id, expectedVersion: pickup.version, change }))
+      .toThrow('changed');
+    commitRosterChange({ actorId: 'actor', guildId: 'guild', pickupId: pickup.id, expectedVersion: pickup.version,
+      change: { ...change, external: true } });
+    expect(new RosterSlotRepository().forPickup(pickup.id)).toEqual([expect.objectContaining({ userId: 'outsider', staffAssigned: true, externalFill: true })]);
+    expect(new PickupEventRepository().forPickup(pickup.id)[0]?.payload).toMatchObject({ userId: 'outsider', external: true });
+  });
+  it('replaces a draft slot with an external fill, but refuses one already rostered', () => {
+    const pickup = ready();
+    const [slot, other] = new RosterSlotRepository().forPickup(pickup.id);
+    expect(() => commitRosterChange({ actorId: 'actor', guildId: 'guild', pickupId: pickup.id, expectedVersion: pickup.version,
+      change: { kind: 'replace', slotId: slot!.id, userId: 'outsider' } })).toThrow('no longer signed up');
+    expect(() => commitRosterChange({ actorId: 'actor', guildId: 'guild', pickupId: pickup.id, expectedVersion: pickup.version,
+      change: { kind: 'replace', slotId: slot!.id, userId: other!.userId, external: true } })).toThrow('already on this roster');
+    commitRosterChange({ actorId: 'actor', guildId: 'guild', pickupId: pickup.id, expectedVersion: pickup.version,
+      change: { kind: 'replace', slotId: slot!.id, userId: 'outsider', external: true } });
+    expect(new RosterSlotRepository().byId(slot!.id)).toMatchObject({ userId: 'outsider', staffAssigned: true, externalFill: true });
+    expect(new PickupEventRepository().forPickup(pickup.id)[0]?.payload).toMatchObject({ newUserId: 'outsider', external: true });
+  });
   it('refuses a mutation while publication is uncertain without advancing its version', () => {
     const pickup = ready();
     const slots = new RosterSlotRepository().forPickup(pickup.id);
