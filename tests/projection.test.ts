@@ -107,3 +107,59 @@ describe('projectSurface', () => {
     expect(sawPendingRowDuringEdit).toBe('pending');
   });
 });
+
+describe('projectSurface on a deleted post', () => {
+  function setStatus(status: string): void {
+    db.prepare('UPDATE pickups SET status = ? WHERE id = ?').run(status, pickupId);
+  }
+
+  it.each(['finished', 'cancelled'])('resolves a deleted post on a %s pickup as applied, so reconcile stops retrying', async (status) => {
+    setStatus(status);
+    for (const code of [RESTJSONErrorCodes.UnknownMessage, RESTJSONErrorCodes.UnknownChannel]) {
+      const result = await projectSurface({
+        pickupId,
+        surface: 'roster',
+        messageId: 'msg-1',
+        edit: async () => {
+          throw discordError(code);
+        },
+      });
+      expect(result).toBe('applied');
+    }
+    const repo = new PickupProjectionRepository(db);
+    expect(repo.unresolvedForPickup(pickupId)).toHaveLength(0);
+    expect(repo.allUnresolved()).toHaveLength(0);
+    const notes = db.prepare('SELECT status, error_context FROM pickup_projection_updates').all();
+    expect(notes).toEqual([
+      { status: 'applied', error_context: 'message-deleted' },
+      { status: 'applied', error_context: 'message-deleted' },
+    ]);
+  });
+
+  it('keeps a deleted post on a published pickup pending', async () => {
+    setStatus('published');
+    const result = await projectSurface({
+      pickupId,
+      surface: 'roster',
+      messageId: 'msg-1',
+      edit: async () => {
+        throw discordError();
+      },
+    });
+    expect(result).toBe('pending');
+    expect(new PickupProjectionRepository(db).unresolvedForPickup(pickupId)).toHaveLength(1);
+  });
+
+  it('keeps any other Discord rejection on a finished pickup pending', async () => {
+    setStatus('finished');
+    const result = await projectSurface({
+      pickupId,
+      surface: 'roster',
+      messageId: 'msg-1',
+      edit: async () => {
+        throw discordError(RESTJSONErrorCodes.MissingPermissions);
+      },
+    });
+    expect(result).toBe('pending');
+  });
+});

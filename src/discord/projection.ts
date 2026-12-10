@@ -15,8 +15,10 @@
  * confirmed success or a confirmed, safely-retryable rejection.
  */
 
-import { DiscordAPIError } from 'discord.js';
+import { DiscordAPIError, RESTJSONErrorCodes } from 'discord.js';
+import { getDatabase } from '../db/index.js';
 import { PickupProjectionRepository } from '../db/repositories/pickup-projections.js';
+import { PickupRepository } from '../db/repositories/pickups.js';
 import type { ProjectionStatus, ProjectionSurface } from '../db/repositories/types.js';
 
 /**
@@ -84,6 +86,19 @@ export async function projectSurface(params: {
     projections.markApplied(id);
     return 'applied';
   } catch (error) {
+    // Staff sometimes delete a finished/cancelled pickup's posts by hand.
+    // Nothing will ever bring them back, so retrying the edit on every
+    // restart is pointless: treat it as resolved. Live pickups keep the
+    // retryable 'pending' below -- their post still has to be repaired.
+    if (isDeletedMessageError(error) && isClosedPickup(params.pickupId)) {
+      projections.markApplied(id);
+      // ponytail: markApplied has no note parameter (its repository is outside
+      // this change); add one there and drop this statement when convenient.
+      getDatabase()
+        .prepare(`UPDATE pickup_projection_updates SET error_context = 'message-deleted' WHERE id = ?`)
+        .run(id);
+      return 'applied';
+    }
     const { status, note } = classifyProjectionFailure(error);
     if (status === 'uncertain') {
       console.error(
@@ -96,4 +111,17 @@ export async function projectSurface(params: {
     }
     return status;
   }
+}
+
+/** Discord's "this message (or its whole channel) is gone" rejections. */
+export function isDeletedMessageError(error: unknown): boolean {
+  return (
+    error instanceof DiscordAPIError &&
+    (error.code === RESTJSONErrorCodes.UnknownMessage || error.code === RESTJSONErrorCodes.UnknownChannel)
+  );
+}
+
+function isClosedPickup(pickupId: number): boolean {
+  const status = new PickupRepository().byId(pickupId)?.status;
+  return status === 'finished' || status === 'cancelled';
 }
