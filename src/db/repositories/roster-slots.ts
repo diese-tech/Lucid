@@ -23,6 +23,7 @@ interface RosterSlotRow {
   role: string;
   user_id: string;
   staff_assigned: number;
+  external_fill: number;
   replacement_needed: number;
   replacement_requested_at: number | null;
   created_at: number;
@@ -37,6 +38,7 @@ function hydrate(row: RosterSlotRow): RosterSlot {
     role: row.role as Role,
     userId: row.user_id,
     staffAssigned: row.staff_assigned === 1,
+    externalFill: row.external_fill === 1,
     replacementNeeded: row.replacement_needed === 1,
     replacementRequestedAt: row.replacement_requested_at,
     createdAt: row.created_at,

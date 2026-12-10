@@ -14,9 +14,9 @@ export class OperationRefused extends Error {}
 
 export type RosterChange = {
   kind: 'swap'; sourceSlotId: number; targetSlotId: number; staffAssigned: boolean;
-} | { kind: 'replace'; slotId: number; userId: string }
+} | { kind: 'replace'; slotId: number; userId: string; external?: boolean }
   | { kind: 'shuffle'; slots: SlotAssignment[] };
-export type SeatChange = { kind: 'seat'; team: Team; role: Role; userId: string };
+export type SeatChange = { kind: 'seat'; team: Team; role: Role; userId: string; external?: boolean };
 
 export interface RosterChangeRequest {
   actorId: string;

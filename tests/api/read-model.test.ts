@@ -52,6 +52,7 @@ function baseRosterSlot(overrides: Partial<RosterSlot> = {}): RosterSlot {
     role: 'solo',
     userId: 'player-1',
     staffAssigned: false,
+    externalFill: false,
     replacementNeeded: false,
     replacementRequestedAt: null,
     createdAt: 1_700_000_000_000,

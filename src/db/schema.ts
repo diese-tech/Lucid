@@ -569,6 +569,16 @@ export const MIGRATIONS: Migration[] = [
       END;
     `,
   },
+  {
+    name: '017_roster_slot_external_fill',
+    sql: `
+      -- Marks a staff-assigned slot whose occupant never signed up: staff typed
+      -- in any eligible member to fill it (docs/external-fill-plan.md). Such a
+      -- slot is exempt from every "still signed up" check but not from the
+      -- eligibility-role check. Always set together with staff_assigned = 1.
+      ALTER TABLE roster_slots ADD COLUMN external_fill INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 export function migrate(db: Database.Database): void {
