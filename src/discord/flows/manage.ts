@@ -485,6 +485,10 @@ export async function handleManageComponent(interaction: MessageComponentInterac
       if (!check.ok) { await say(interaction, candidateRefusalMessage(check.reason, userId), [navigation(session)]); return; }
       const external = !new SignupRepository().hasAnySignup(pickup.id, userId);
       const offRole = !external && !new SignupRepository().hasSignedUpFor(pickup.id, userId, location.role);
+      // Draft replace only accepts a signup for the slot's role or Fill (commitRosterChange refuses the rest).
+      if (offRole && source && pickup.status !== 'published') {
+        await say(interaction, `<@${userId}> signed up for other roles, not ${ROLE_LABELS[location.role]} or Fill. Use Swap or Change Role instead.`, [navigation(session)]); return;
+      }
       const change: RosterChangeRequest['change'] = source ? { kind: 'replace', slotId: source.id, userId, external } : { kind: 'seat', team: location.team, role: location.role, userId, external };
       await preview(interaction, session, pickup, change,
         `${source ? `Replace <@${source.userId}> with` : 'Seat'} <@${userId}> at ${TEAM_LABELS[location.team]} · ${ROLE_LABELS[location.role]}.`

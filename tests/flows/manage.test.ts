@@ -558,6 +558,15 @@ describe('private pickup management', () => {
       expect(controls(refused).some(c => c.label === 'Confirm')).toBe(false);
       expect(commitRosterChange).not.toHaveBeenCalled();
     });
+    it.each([['mid', false], ['solo', true], ['fill', true]] as const)('draft replace with a %s signup previews: %s', async (role, previews) => {
+      const { p, picker } = await memberPicker('roster_ready');
+      const target = new RosterSlotRepository().forPickup(p.id)[0]!;
+      new SignupRepository().add(p.id, 'bench', role, 2);
+      const output = await pick(picker.custom_id, 'bench');
+      expect(target.role).toBe('solo');
+      expect(controls(output).some(c => c.label === 'Confirm')).toBe(previews);
+      if (!previews) expect(output.content).toContain('signed up for other roles');
+    });
     it('lists the staff fills a shuffle will drop', async () => {
       const p = pickup('pickup_vs_pickup');
       const slot = new RosterSlotRepository().forPickup(p.id)[0]!;
