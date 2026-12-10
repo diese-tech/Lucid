@@ -34,7 +34,8 @@ Ratatoskr does **not** do this. `scoutCancel.ts` refuses a published setup with 
   - queue a durable `cancelled_notice` notification.
 - **Public roster post:** rewritten in place. It gets a cancelled marker in the title, the line "This pickup was cancelled by staff.", and Replace Player / Can't Play / Finish greyed out, the same way a finished roster looks. Use the existing projection and recovery machinery so a failed edit gets retried rather than lost.
 - **Player notice:** one message in the roster channel that mentions each seated player, sent through the notification outbox (new kind). It's skipped if the pickup is no longer cancelled.
-- **Entry points:** the Cancel button in the manage panel for a published pickup, and the `/pickup cancel` picker. The public roster card gets no new button; cancelling stays staff-only.
+- **Entry points:** the Cancel button in the manage panel for a published pickup, and the `/pickup cancel` picker.
+- **When nobody can replace a player:** once a seat is flagged "replacement needed" (Can't Play), the staff notification and the manage panel offer **Cancel pickup** next to Replace Player. A posted roster is otherwise only editable through Replace, so this is the main reason staff need Cancel. The public roster card gets no new button; cancelling stays staff-only.
 - **Out of scope:** un-cancelling, cancelling a finished pickup, and changing the automatic three-hour finish.
 
 ### Shared contract (C1 owns it; C2 codes against it)
@@ -64,6 +65,7 @@ Files: `src/discord/pickup-operations.ts`, `src/db/repositories/pickups.ts`, `sr
 Files: `src/discord/flows/cancel.ts`, `src/discord/render.ts`, `src/discord/flows/manage.ts`, `src/discord/notifications.ts`, `src/discord/help.ts`, `docs/pickup-command-reference.md`, `docs/ux-flow.md`, tests.
 
 - `writeCancelledMessages` also projects the roster surface when `rosterMessageId` is set, using a new `renderCancelledRoster` with disabled roster buttons.
+- The replacement-needed staff notification and the panel's published view show a **Cancel pickup** button next to Replace Player. It routes to the same Cancel preview.
 - `notifications.ts` delivers `cancelled_notice`: it mentions the seated players, and skips if the pickup isn't `cancelled` or the roster is empty.
 - `manage.ts`:
   - add a Cancel button to the published action row (danger style);
@@ -75,7 +77,7 @@ Files: `src/discord/flows/cancel.ts`, `src/discord/render.ts`, `src/discord/flow
 ## Open questions (defaults used unless told otherwise)
 
 1. **Notify players on cancel?** Default yes: one channel message mentioning the seated roster.
-2. **Allow cancelling an already-finished pickup?** Default no: finished stays finished. Pickup 191 needs nothing more, since its roster is already closed.
+2. **Allow cancelling an already-finished pickup?** No (confirmed 2026-12-10). Existing finished and cancelled pickups stay as they are, 191 and 192 included.
 
 ## Checks
 
