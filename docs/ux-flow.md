@@ -227,46 +227,53 @@ The roster includes:
 
 # 11. Cancel Pickup
 
-A coordinator runs:
+A coordinator runs `/pickup cancel` (no arguments), presses **Cancel** on the
+staff review card, or presses **Cancel** in the Manage workspace. Any
+`open`, `roster_ready` or `published` pickup can be cancelled; `finished` and
+`cancelled` are terminal. While publication or a message projection is still
+unsettled, Lucid asks for **Repair Delivery** first.
 
-`/pickup cancel`
+## Step 1: Pick a Pickup
 
-with no arguments, or presses **Cancel** on the staff review card.
-
-## Step 1: Pick a Pickup (only if more than one is open)
-
-"Open" here means `open` or `roster_ready` — a published pickup is never
-listed. If the guild's only pickup has already been published, `/pickup
-cancel` replies "There are no open pickups to cancel" and stops; there is
-nothing to pick or confirm. If exactly one pickup is open, Lucid skips
-straight to Step 2. Otherwise it shows a select menu of open pickups.
+`/pickup cancel` opens a private picker of the cancellable pickups the
+coordinator may manage. The staff card and Manage buttons skip it.
 
 ## Step 2: Confirm
 
-Lucid always shows exactly one confirmation, regardless of entry point:
+A private preview, bound to the pickup version:
 
-`Cancel **Pickup vs Pickup — <time>**?`
+`Cancel this pickup? This permanently closes signups and roster editing.`
 
-`The public signup post will be struck through and signups will close. This cannot be undone.`
-
-Actions:
-
-- Cancel Pickup
-- Keep It
+For a published pickup it adds that the posted roster collapses to a cancelled
+notice and names the seated players who will be notified. Confirm applies it;
+Back or Close discards it.
 
 ## Step 3: Result
 
-On confirmation, Lucid:
+1. The public signup post gets a struck-through title.
+2. The staff card's buttons are redrawn disabled.
+3. If a roster was posted, it collapses to the compact closed form (below).
+4. Each seated player is pinged once, in the roster channel, that the pickup
+   was cancelled.
 
-1. Rewrites the public signup post with a struck-through title.
-2. Redraws the staff review card's buttons disabled, rather than removing them.
+When a seated player presses **Can't Play** and nobody can replace them, the
+Manage workspace labels the button **Cancel pickup** next to Replace, and the
+staff alert points there.
 
-One race is still possible: if the pickup gets published in the moment
-between Step 1 and confirming Step 2, the confirmation is refused rather than
-applied, with a message naming **Replace Player** (§12) — a public roster
-cannot be cancelled out from under players who are already organizing around
-it. Outside that narrow window, a coordinator never reaches Step 2 for a
-published pickup in the first place; see Step 1.
+## Compact closed rosters
+
+When a pickup is finished (by staff or automatically) or cancelled, its
+public roster post is edited down to a couple of lines with no buttons, so
+the roster channel doesn't fill up with full-size finished rosters:
+
+```
+✓ Pickup finished · #163 · Wed 20:00 · Pickup vs Ark
+Pickup: Solo @Flash · Jungle @NinjaXK · Mid @DJL4 · Support @TheVamp · Carry @iKill
+```
+
+Pickup vs Pickup has an `Order:` and a `Chaos:` line. A cancelled pickup
+starts with `✕ Pickup cancelled`; an empty seat shows `Role —`. The edit pings
+nobody.
 
 # 12. Replace Player
 

@@ -12,7 +12,9 @@ import { PickupRepository } from '../../src/db/repositories/pickups.js';
 import { RosterSlotRepository } from '../../src/db/repositories/roster-slots.js';
 import type { Pickup, PickupSpace } from '../../src/db/repositories/types.js';
 import { UNAUTHORIZED_MESSAGE } from '../../src/discord/permissions.js';
-import { finishPickup, FinishRefusedError, handleFinishComponent } from '../../src/discord/flows/finish.js';
+import { finishPickup, FinishRefusedError, handleFinishComponent, writeFinishedMessages } from '../../src/discord/flows/finish.js';
+import { writeCancelledMessages } from '../../src/discord/flows/cancel.js';
+import { renderClosedRoster } from '../../src/discord/render.js';
 import {
   fakeId,
   mockClient,
@@ -272,7 +274,8 @@ describe('finishPickup', () => {
     const [rosterPayload] = rosterMessage.edit.mock.calls.at(-1)! as [
       { content: string; components: unknown[] },
     ];
-    expect(rosterPayload.content).toContain('finished');
+    expect(rosterPayload.content.startsWith('✓ Pickup finished')).toBe(true);
+    expect(rosterPayload.components).toEqual([]);
     const [reviewPayload] = reviewMessage.edit.mock.calls.at(-1)! as [{ embeds: { description: string }[] }];
     expect(reviewPayload.embeds[0]!.description).toContain('Finished by <@staff-1>');
   });
@@ -414,5 +417,45 @@ describe('finishPickup', () => {
     // The failed delivery attempt is durably recorded, not silently dropped.
     const projections = new PickupProjectionRepository(db).unresolvedForPickup(pickup.id);
     expect(projections).toContainEqual(expect.objectContaining({ surface: 'roster', status: 'uncertain' }));
+  });
+});
+
+describe('closed roster posts collapse to the compact form', () => {
+  it.each([
+    ['pickup_vs_pickup', 'finished'],
+    ['pickup_vs_pickup', 'cancelled'],
+    ['pickup_vs_premade', 'finished'],
+    ['pickup_vs_premade', 'cancelled'],
+  ] as const)('%s %s: compact content, no components, nobody pinged', async (format, outcome) => {
+    const created = new PickupRepository(db).create({
+      guildId, createdBy: authorizedMember.id, format, startAt: Math.floor(Date.now() / 1000) + 3600, roleLimit: 2,
+      ...spaceSnapshot(space),
+    });
+    const team = format === 'pickup_vs_pickup' ? 'order' : 'pickup';
+    new RosterSlotRepository(db).replaceAll(created.id, [{ team, role: 'solo', userId: 'alice' }]);
+    const rosterMessage = mockMessage();
+    new PickupRepository(db).setMessageIds(created.id, { rosterMessageId: rosterMessage.id });
+    db.prepare('UPDATE pickups SET status = ? WHERE id = ?').run(outcome, created.id);
+    const pickup = new PickupRepository(db).byId(created.id)!;
+    const client = mockClient({
+      channels: { [space.rosterChannelId!]: mockTextChannel({ messages: { [rosterMessage.id]: rosterMessage } }) },
+    });
+
+    await (outcome === 'finished' ? writeFinishedMessages : writeCancelledMessages)(client as never, pickup);
+
+    const [payload] = rosterMessage.edit.mock.calls.at(-1)! as [{ content: string; components: unknown[]; allowedMentions: unknown }];
+    expect(payload.content).toBe(renderClosedRoster(pickup, new RosterSlotRepository(db).forPickup(pickup.id), outcome));
+    expect(payload.content.split('\n')).toHaveLength(format === 'pickup_vs_pickup' ? 3 : 2);
+    expect(payload.components).toEqual([]);
+    expect(payload.allowedMentions).toEqual({ parse: [] });
+  });
+
+  it('a cancelled pickup that never got a roster post has nothing to collapse', async () => {
+    const pickup = createPickup({ status: 'cancelled' });
+    db.prepare('UPDATE pickups SET roster_message_id = NULL WHERE id = ?').run(pickup.id);
+    const channel = mockTextChannel();
+    const client = mockClient({ channels: { [space.rosterChannelId!]: channel } });
+    await writeCancelledMessages(client as never, new PickupRepository(db).byId(pickup.id)!);
+    expect(channel.messages.fetch).not.toHaveBeenCalled();
   });
 });

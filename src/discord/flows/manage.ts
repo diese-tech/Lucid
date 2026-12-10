@@ -99,10 +99,18 @@ function navigation(session: Session, picker = false): Row {
 export function manageablePickups(member: GuildMember, guildId: string, statuses: Pickup['status'][] = ['open', 'roster_ready', 'published']): Pickup[] {
   return new PickupRepository().listByStatus(statuses, { guildId, limit: 1_000_000 }).filter(p => allowed(member, p, guildId));
 }
+const CANCELLABLE: Pickup['status'][] = ['open', 'roster_ready', 'published'];
+/** A published cancel also pings the seated roster once, so the preview names who that is. */
+function cancelPreviewText(pickup: Pickup): string {
+  const base = 'Cancel this pickup? This permanently closes signups and roster editing.';
+  if (pickup.status !== 'published') return base;
+  const players = new RosterSlotRepository().userIds(pickup.id).map(u => `<@${u}>`);
+  return `${base}\nThe posted roster collapses to a cancelled notice${players.length ? ` and these players will be notified: ${players.join(' ')}` : ''}.`;
+}
 async function picker(interaction: Interaction, session: Session, member: GuildMember): Promise<void> {
   session.pickupId = null; session.version = null;
   session.mode = 'picker'; session.proposal = undefined;
-  const pickups = manageablePickups(member, session.guildId, session.intent === 'cancel' ? ['open','roster_ready'] : undefined);
+  const pickups = manageablePickups(member, session.guildId, session.intent === 'cancel' ? CANCELLABLE : undefined);
   const pages = Math.max(1, Math.ceil(pickups.length / 25));
   session.page = Math.max(0, Math.min(session.page, pages - 1));
   const visible = pickups.slice(session.page * 25, (session.page + 1) * 25);
@@ -200,6 +208,10 @@ async function home(interaction: Interaction, session: Session, pickup: Pickup):
   else if (pickup.status === 'open') rows.push(new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(button(session, 'Seat Player', 'seat'), button(session, 'Cancel', 'cancel', ButtonStyle.Danger)));
   else if (pickup.status === 'roster_ready' || pickup.status === 'published') {
     const actions = [button(session, pickup.status === 'published' ? 'Swap' : 'Change Role', 'swap'), button(session, 'Replace', 'replace')];
+    if (pickup.status === 'published') {
+      const needsReplacement = slots.some(s => s.replacementNeeded);
+      actions.push(button(session, needsReplacement ? 'Cancel pickup' : 'Cancel', 'cancel', ButtonStyle.Danger));
+    }
     if (pickup.status === 'roster_ready') {
       actions.unshift(button(session, 'Shuffle', 'shuffle'));
       if (pickup.format === 'pickup_vs_pickup') actions.splice(1, 0, button(session, 'Swap Players', 'swap_teams'));
@@ -418,7 +430,7 @@ export async function handleManageEntry(interaction: MessageComponentInteraction
     else if (decoded.action === Action.SeatPlayer && pickup.status === 'open') await seatPicker(interaction, session, pickup);
     else if (decoded.action === Action.Replace && pickup.status === 'published') await slotPicker(interaction, session, pickup, false, true);
     else if (decoded.action === Action.PublishedSwap && pickup.status === 'published') await slotPicker(interaction, session, pickup);
-    else if (decoded.action === Action.Cancel && ['open','roster_ready'].includes(pickup.status)) await preview(interaction, session, pickup, {kind:'cancel'}, 'Cancel this pickup? This permanently closes signups and roster editing.');
+    else if (decoded.action === Action.Cancel && CANCELLABLE.includes(pickup.status)) await preview(interaction, session, pickup, {kind:'cancel'}, cancelPreviewText(pickup));
     else if ((decoded.action === Action.Finish || decoded.action === Action.FinishFromCard) && pickup.status === 'published') await preview(interaction, session, pickup, {kind:'finish'}, 'Finish this pickup? Roster editing will close permanently.');
     else if (decoded.action === Action.Publish && pickup.status === 'roster_ready') await preview(interaction, session, pickup, {kind:'publish'},
       `Publish this exact roster to <#${pickup.rosterChannelId}>?\n` + new RosterSlotRepository().forPickup(pickup.id).map(s=>`${TEAM_LABELS[s.team]} · ${ROLE_LABELS[s.role]} — <@${s.userId}>`).join('\n'));
@@ -466,7 +478,7 @@ export async function handleManageComponent(interaction: MessageComponentInterac
   }
   if (picked && session.intent === 'cancel') {
     await home(interaction, session, pickup);
-    await preview(interaction, session, pickup, {kind:'cancel'}, 'Cancel this pickup? This permanently closes signups and roster editing.'); return;
+    await preview(interaction, session, pickup, {kind:'cancel'}, cancelPreviewText(pickup)); return;
   }
   if (decoded.action === Action.ManageConfirm) { await confirm(interaction, session, pickup, decoded); return; }
   const unresolved = ['publishing', 'repairing', 'uncertain'].includes(pickup.publicationStatus)
@@ -493,13 +505,13 @@ export async function handleManageComponent(interaction: MessageComponentInterac
   }
   if (decoded.action === Action.ManageAction && ['publish', 'cancel', 'finish'].includes(decoded.args[1] ?? '')) {
     const kind = decoded.args[1] as 'publish' | 'cancel' | 'finish';
-    const valid = kind === 'finish' ? pickup.status === 'published' : kind === 'publish' ? pickup.status === 'roster_ready' : ['open','roster_ready'].includes(pickup.status);
+    const valid = kind === 'finish' ? pickup.status === 'published' : kind === 'publish' ? pickup.status === 'roster_ready' : CANCELLABLE.includes(pickup.status);
     if (!valid || session.version !== pickup.version || ['publishing','repairing','uncertain'].includes(pickup.publicationStatus)) {
       await say(interaction, 'That action is no longer available. Refresh to continue.', [navigation(session)]); return;
     }
     const roster = new RosterSlotRepository().forPickup(pickup.id).map(s => `${TEAM_LABELS[s.team]} · ${ROLE_LABELS[s.role]} — <@${s.userId}>`).join('\n');
     const description = kind === 'publish' ? `Publish this exact roster to <#${pickup.rosterChannelId}>?\n${roster}`
-      : kind === 'finish' ? `Finish this pickup? Roster editing will close permanently.\n${roster}` : 'Cancel this pickup? Signups and roster editing will close permanently.';
+      : kind === 'finish' ? `Finish this pickup? Roster editing will close permanently.\n${roster}` : cancelPreviewText(pickup);
     await preview(interaction, session, pickup, { kind }, description); return;
   }
   if (decoded.action === Action.ManageAction && decoded.args[1] === 'seat') {

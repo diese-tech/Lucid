@@ -26,6 +26,7 @@ import { GuildConfigRepository } from '../../db/repositories/guild-config.js';
 import { PickupEventRepository } from '../../db/repositories/pickup-events.js';
 import { PickupSpaceRepository } from '../../db/repositories/pickup-spaces.js';
 import { PickupRepository } from '../../db/repositories/pickups.js';
+import { RosterSlotRepository } from '../../db/repositories/roster-slots.js';
 import type { Pickup, PickupSpace } from '../../db/repositories/types.js';
 import type { PickupFormat } from '../../domain/roles.js';
 import { shortLabel } from '../../domain/time.js';
@@ -34,7 +35,7 @@ import { controlCardRows } from '../components.js';
 import { Action, encodeId, type DecodedId } from '../ids.js';
 import { UNAUTHORIZED_MESSAGE, isAuthorized, requireAuthorizedForPickup, requireCanonicalEntryMessage } from '../permissions.js';
 import { PROJECTION_CONFLICT_MESSAGE, projectSurface } from '../projection.js';
-import { renderCancelledCard, renderSignupPost } from '../render.js';
+import { renderCancelledCard, renderClosedRoster, renderSignupPost } from '../render.js';
 import { resolveUnresolvedProjections } from './review.js';
 
 export { textChannel };
@@ -344,7 +345,9 @@ export async function cancelPickup(
  * Both edits derive from the pickup and its durable cancellation event, so
  * recovery retains the automatic-timeout explanation.
  */
-export async function writeCancelledMessages(client: Client, pickup: Pickup): Promise<void> {
+export async function writeCancelledMessages(client: Client, snapshot: Pickup): Promise<void> {
+  // Callers may hold the pre-commit snapshot (still `published`); render from current state.
+  const pickup = new PickupRepository().byId(snapshot.id) ?? snapshot;
   // The durable event keeps the explanation intact across restarts and retries.
   const timedOut = new PickupEventRepository().forPickup(pickup.id)
     .some((event) => event.eventType === 'pickup_cancelled' && event.payload.reason === 'timeout');
@@ -387,4 +390,34 @@ export async function writeCancelledMessages(client: Client, pickup: Pickup): Pr
       },
     });
   }
+
+  // A pickup cancelled after publication also has a public roster post.
+  await writeClosedRoster(client, pickup, 'cancelled');
+}
+
+/**
+ * Collapse a closed pickup's public roster post to the compact form, with no
+ * buttons. Shared by cancel and finish (manual and automatic), and re-run by
+ * startup recovery through those same writers. A pickup that never got a
+ * roster post has nothing to collapse.
+ */
+export async function writeClosedRoster(client: Client, pickup: Pickup, outcome: 'finished' | 'cancelled'): Promise<void> {
+  if (!pickup.rosterMessageId) return;
+  const channel = await textChannel(client, pickup.rosterChannelId);
+  if (!channel) return;
+  const rosterMessageId = pickup.rosterMessageId;
+  await projectSurface({
+    pickupId: pickup.id,
+    surface: 'roster',
+    messageId: rosterMessageId,
+    edit: async () => {
+      const message = await channel.messages.fetch(rosterMessageId);
+      await message.edit({
+        content: renderClosedRoster(pickup, new RosterSlotRepository().forPickup(pickup.id), outcome),
+        components: [],
+        embeds: [],
+        allowedMentions: { parse: [] },
+      });
+    },
+  });
 }

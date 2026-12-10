@@ -592,3 +592,38 @@ describe('startNotificationWorker', () => {
     expect(second).toBe(stopWorker);
   });
 });
+
+describe('cancelled_notice delivery', () => {
+  function cancelledNotice(pickup: Pickup) {
+    new PickupNotificationRepository(db).schedule({
+      pickupId: pickup.id, kind: 'cancelled_notice', dedupeKey: `cancelled_notice:${pickup.id}`,
+      channelId: rosterChannelId, dueAt: Date.now(),
+    });
+    return new PickupNotificationRepository(db).byDedupeKey(`cancelled_notice:${pickup.id}`)!;
+  }
+
+  it('pings each seated player exactly once, and only them, in the roster channel', async () => {
+    const { client, rosterChannel, pickup } = await publishedWithReminder();
+    db.prepare("UPDATE pickups SET status = 'cancelled' WHERE id = ?").run(pickup.id);
+    const notice = cancelledNotice(pickup);
+
+    await processDueNotifications(client as never, Date.now() + 1000);
+    await processDueNotifications(client as never, Date.now() + 2000);
+
+    const sends = rosterChannel.send.mock.calls.filter(([p]) => String((p as { content: string }).content).includes('cancelled'));
+    expect(sends).toHaveLength(1);
+    const seated = new RosterSlotRepository(db).userIds(pickup.id);
+    const sent = lastSend(rosterChannel);
+    expect(sent.allowedMentions).toEqual({ parse: [], users: seated, roles: [] });
+    for (const id of seated) expect(sent.content).toContain(`<@${id}>`);
+    expect(new PickupNotificationRepository(db).byDedupeKey(notice.dedupeKey)?.status).toBe('sent');
+  });
+
+  it('is skipped, sending nothing, when the pickup is not cancelled', async () => {
+    const { client, rosterChannel, pickup } = await publishedWithReminder();
+    const notice = cancelledNotice(pickup);
+    await deliverNotification(client as never, notice, Date.now());
+    expect(rosterChannel.send).not.toHaveBeenCalled();
+    expect(new PickupNotificationRepository(db).byDedupeKey(notice.dedupeKey)?.status).toBe('skipped');
+  });
+});
